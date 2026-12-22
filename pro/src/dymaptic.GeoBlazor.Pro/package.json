@@ -13,7 +13,7 @@
   "license": "MIT",
   "dependencies": {
     "@arcgis/core": "4.33.14",
-    "@arcgis/map-components": "4.33.24",
+    "@arcgis/map-components": "4.34.9",
     "@esri/calcite-components": "3.2.1",
     "@esri/arcgis-rest-demographics": "4.0.3",
     "esbuild": "0.28.1",
