@@ -1,0 +1,745 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestMapRenderedSetBeforeOnViewRenderedCallback(Action renderHandler)
+    {
+        MapView? view = null;
+        void OnViewRendered()
+        {
+            Assert.IsNotNull(view);
+            Assert.IsTrue(view.MapRendered);
+            renderHandler.Invoke();
+        }
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="OnViewRendered">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+    }
+    
+    [TestMethod]
+    public async Task TestCanSetCenter(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+        @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+            <Map>
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+            </Map>
+        </MapView>);
+        await WaitForMapToRender();
+
+        Point center = (await view!.GetCenter())!;
+        Extent extent = (await view!.GetExtent())!;
+        Point newCenter = new Point(center.X + 10, center.Y + 10);
+        await view!.SetCenter(newCenter);
+        Extent newExtent = (await view.GetExtent())!;
+        Assert.AreNotEqual(extent, newExtent);
+    }
+
+    [TestMethod]
+    public async Task TestBoundViewParametersApplyOnEveryChange(Action renderHandler)
+    {
+        MapView? view = null;
+
+        Task OnExtentChanged(Extent extent)
+        {
+            _extentChangeCount++;
+
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Latitude="_boundLatitude"
+                      Longitude="_boundLongitude"
+                      Zoom="_boundZoom"
+                      Rotation="_boundRotation"
+                      OnViewRendered="renderHandler"
+                      OnExtentChanged="OnExtentChanged">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        var reportsBeforeFirstZoom = _extentChangeCount;
+        Extent? extentBefore = await view!.GetExtent()!;
+        _boundZoom = 5;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["zoom", 5, 0.01]);
+
+        // The change moved the view, so the extent watcher did have a report to classify. That report belongs to the
+        // change the code just made, and the fix drops it; before the fix it reached .NET, which read it as the user
+        // panning the map and refused every later commit. This is the evidence that the path is exercised.
+        Extent? extentAfter = await view.GetExtent()!;
+        Assert.AreNotEqual(extentBefore!.Xmin, extentAfter!.Xmin,
+            "The view's extent did not change, so the extent-report path was not exercised.");
+        await Task.Delay(1_000);
+        Assert.AreEqual(reportsBeforeFirstZoom, _extentChangeCount,
+            "The view's own extent report reached .NET, which is the report that used to latch the user-change flag.");
+        Log($"The view changed its extent from {extentBefore.Xmin} to {extentAfter.Xmin} and reported it to .NET "
+            + $"{_extentChangeCount - reportsBeforeFirstZoom} times.");
+
+        // The regression the sweep confirmed: zoom 5 applied, then zoom 8 was ignored.
+        _boundZoom = 8;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["zoom", 8, 0.01]);
+
+        // A center change moves the view over several frames, so its extent reports land after the suppression that
+        // guarded the change is lifted.
+        _boundLatitude = 35.027;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["center.latitude", 35.027, 0.01]);
+
+        // The center change settles over several frames; give them time before the next commit asks for one.
+        await Task.Delay(1_000);
+
+        // Every later change to a bound parameter must reach the view, not only the first.
+        _boundLatitude = 36.0;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["center.latitude", 36.0, 0.01]);
+
+        _boundRotation = 30;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["rotation", 30, 0.01]);
+
+        // One commit that moves the center and the zoom together: the update has to apply both, not just the center.
+        _boundLatitude = 37.5;
+        _boundZoom = 9;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertViewNumberProperty", args: ["center.latitude", 37.5, 0.01]);
+        await AssertJavaScript("assertViewNumberProperty", args: ["zoom", 9, 0.01]);
+    }
+
+    [TestMethod]
+    public async Task TestKeyboardNavigationReachesBoundViewParameters(Action renderHandler)
+    {
+        MapView? view = null;
+        List<(double? Zoom, double? CenterLongitude)> reports = [];
+
+        Task OnExtentChanged(Extent extent)
+        {
+            // Read the component's state here, at the moment the report lands. The parent re-supplies its own bound
+            // Zoom on the re-render that follows this callback, so a later read would see the markup's value rather
+            // than the one JavaScript sent.
+            reports.Add((view?.Zoom, view?.Center?.Longitude));
+
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Latitude="_keyboardLatitude"
+                      Longitude="_keyboardLongitude"
+                      Zoom="_keyboardZoom"
+                      OnViewRendered="renderHandler"
+                      OnExtentChanged="OnExtentChanged">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // The view drops the reports a code change makes, and only an input event latches the user's change.
+        // A keyboard move is user input too, so it has to keep reaching .NET: a report carrying the new zoom
+        // must arrive, and OnExtentChanged must fire for it.
+        int reportsBeforeZoom = reports.Count;
+        await AssertJavaScript("pressKeyOnMap", args: ["+", 50]);
+        await AssertJavaScript("assertViewNumberProperty", args: ["zoom", _keyboardZoom + 1, 0.01]);
+        await WaitUntil(() => reports.Skip(reportsBeforeZoom).Any(r => IsNear(r.Zoom, _keyboardZoom + 1)),
+            $"The keyboard zoom moved the view to {_keyboardZoom + 1}, but no report of it reached .NET (the newest "
+            + $"report carried zoom {reports.LastOrDefault().Zoom?.ToString() ?? "none"}).");
+        Assert.IsGreaterThan(reportsBeforeZoom, reports.Count, "The keyboard zoom raised no OnExtentChanged.");
+
+        // Center is not a bound parameter here, so it keeps the value the report copied onto the component.
+        Point centerBeforePan = (await view!.GetCenter())!;
+        int reportsBeforePan = reports.Count;
+        await AssertJavaScript("pressKeyOnMap", args: ["ArrowRight", 400]);
+        Point centerAfterPan = (await view.GetCenter())!;
+        Assert.AreNotEqual(centerBeforePan.Longitude!.Value, centerAfterPan.Longitude!.Value, 0.000001,
+            "The arrow key did not pan the view, so the keyboard path was not exercised.");
+
+        // The pan reports continuously while the key is held, so it settles before .NET is asked what it received.
+        await Task.Delay(2_000);
+        Log($"The arrow key panned the view from longitude {centerBeforePan.Longitude} to {centerAfterPan.Longitude}; "
+            + $".NET holds {view.Center?.Longitude} and raised {reports.Count - reportsBeforePan} reports.");
+        Assert.IsGreaterThan(reportsBeforePan, reports.Count, "The keyboard pan raised no OnExtentChanged.");
+        Assert.IsTrue(reports.Skip(reportsBeforePan).Any(r => r.CenterLongitude is { } longitude
+                && Math.Abs(longitude - centerBeforePan.Longitude!.Value) > 0.000001),
+            "The arrow key panned the view, but no report carrying the new center reached .NET.");
+    }
+
+    // A user pan used to freeze the markup for the life of the view. JavaScript latched the view as user-owned, nothing
+    // ever cleared that latch, and the C# `ExtentChangedInJs` flag latched it again on the extent report the pan made.
+    // A declared value that differs from the previous render is a deliberate request, so it must apply even after the
+    // user has moved the view.
+    [TestMethod]
+    public async Task TestChangedCenterAppliesAfterUserPan(Action renderHandler)
+    {
+        ResetPanDeclarations();
+        MapView? view = null;
+        List<double?> reportedLongitudes = [];
+
+        Task OnExtentChanged(Extent extent)
+        {
+            reportedLongitudes.Add(view?.Center?.Longitude);
+
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Latitude="_panLatitude"
+                      Longitude="_panLongitude"
+                      Extent="_panExtent"
+                      OnViewRendered="renderHandler"
+                      OnExtentChanged="OnExtentChanged">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        Point centerBeforePan = (await view!.GetCenter())!;
+        int reportsBeforePan = reportedLongitudes.Count;
+        // A keyboard pan is the gesture the view confirms: it moves the view and reports the change, which is the
+        // path that used to latch the view as user-owned. A synthetic mouse drag moves the view in this harness but
+        // raises no reports, so it would prove nothing about the latch.
+        await AssertJavaScript("pressKeyOnMap", args: ["ArrowRight", 400]);
+        Point centerAfterPan = await WaitForSettledCenter(view);
+
+        Assert.AreNotEqual(centerBeforePan.Longitude!.Value, centerAfterPan.Longitude!.Value, 0.000001,
+            "The pan did not move the view, so the user-change path was not exercised.");
+        Assert.IsGreaterThan(reportsBeforePan, reportedLongitudes.Count,
+            "The pan raised no OnExtentChanged, so the view never classified it as a change the code did not make.");
+        Assert.IsTrue(view.ExtentChangedInJs,
+            "The pan did not flag the extent as changed in JavaScript, so the C# latch this test is about was never "
+            + "armed.");
+        Log($"The pan moved the view from {centerBeforePan.Longitude} to {centerAfterPan.Longitude} and raised "
+            + $"{reportedLongitudes.Count - reportsBeforePan} extent reports. ExtentChangedInJs is "
+            + $"{view.ExtentChangedInJs}.");
+
+        // The deliberate markup change. Both latches that used to refuse it are armed by now.
+        _panLatitude = 51.2;
+        _panLongitude = 10.4;
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_500);
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [10.4, 51.2, 0.2]);
+    }
+
+    // The other half of the same guarantee: a re-render that declares the center it already declared must not move the
+    // view, so a pan survives the renders the page makes after it.
+    [TestMethod]
+    public async Task TestUnchangedCenterDoesNotMoveTheViewAfterUserPan(Action renderHandler)
+    {
+        ResetPanDeclarations();
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Latitude="_panLatitude"
+                      Longitude="_panLongitude"
+                      Extent="_panExtent"
+                      OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        Point centerBeforePan = (await view!.GetCenter())!;
+        await AssertJavaScript("pressKeyOnMap", args: ["ArrowRight", 400]);
+        Point centerAfterPan = await WaitForSettledCenter(view);
+
+        Assert.AreNotEqual(centerBeforePan.Longitude!.Value, centerAfterPan.Longitude!.Value, 0.000001,
+            "The pan did not move the view, so the user-change path was not exercised.");
+
+        // Two renders, the way a page re-renders after each event handler it runs. Neither declares a new center.
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_000);
+        await InvokeAsync(StateHasChanged);
+        Point centerAfterRenders = await WaitForSettledCenter(view);
+
+        Log($"The pan left the view at {centerAfterPan.Longitude}; after two renders it is at "
+            + $"{centerAfterRenders.Longitude}, while the markup still declares {_panLongitude}.");
+        Assert.AreEqual(centerAfterPan.Longitude!.Value, centerAfterRenders.Longitude!.Value, 0.001,
+            "A re-render that declares the same center moved the view back, undoing the user's pan.");
+    }
+
+    // The zoom half of the same pair. A pan leaves the zoom alone, so it is the markup's own change that has to apply.
+    [TestMethod]
+    public async Task TestChangedZoomAppliesAfterUserPan(Action renderHandler)
+    {
+        ResetPanDeclarations();
+        MapView? view = null;
+        int reports = 0;
+
+        Task OnExtentChanged(Extent extent)
+        {
+            reports++;
+
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Zoom="_panZoom"
+                      Extent="_panExtent"
+                      OnViewRendered="renderHandler"
+                      OnExtentChanged="OnExtentChanged">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        Point centerBeforePan = (await view!.GetCenter())!;
+        int reportsBeforePan = reports;
+        await AssertJavaScript("pressKeyOnMap", args: ["ArrowRight", 400]);
+        Point centerAfterPan = await WaitForSettledCenter(view);
+
+        Assert.AreNotEqual(centerBeforePan.Longitude!.Value, centerAfterPan.Longitude!.Value, 0.000001,
+            "The pan did not move the view, so the user-change path was not exercised.");
+        Assert.IsGreaterThan(reportsBeforePan, reports,
+            "The pan raised no OnExtentChanged, so it was not the confirmed user change this test needs.");
+        Assert.IsTrue(view.ExtentChangedInJs,
+            "The pan did not flag the extent as changed in JavaScript, so the C# latch was never armed.");
+        Log($"The pan moved the view to longitude {centerAfterPan.Longitude}, raised {reports - reportsBeforePan} "
+            + $"extent reports, and left ExtentChangedInJs at {view.ExtentChangedInJs}. The markup now changes the "
+            + "zoom to 5.");
+
+        _panZoom = 5;
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_500);
+
+        await AssertJavaScript("assertViewNumberProperty", args: ["zoom", 5, 0.01]);
+    }
+
+    // A render that changes the `Center` point reaches the view on that render. `SetParametersAsync` runs
+    // `OnParametersSetAsync` — which sends the declared values — before a `Center` has been reconciled into a latitude
+    // and longitude, so the previous pair travelled and the point waited for a render that might never come.
+    [TestMethod]
+    public async Task TestChangedCenterPointAppliesOnThatRender(Action renderHandler)
+    {
+        _centerPoint = new Point(2, 46);
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Center="_centerPoint"
+                      OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [2, 46, 0.2]);
+
+        _centerPoint = new Point(-74.0059, 40.7127);
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_500);
+
+        Log($"The declared center is now {_centerPoint.Longitude}, {_centerPoint.Latitude}.");
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.2]);
+    }
+
+    // A user zoom is not the view's declaration, so the next render must leave it alone. The declared zoom is
+    // unchanged across the render, which is what keeps the view where the user put it.
+    [TestMethod]
+    public async Task TestUnchangedZoomDoesNotMoveTheViewAfterUserZoom(Action renderHandler)
+    {
+        ResetPanDeclarations();
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view"
+                      Zoom="_panZoom"
+                      OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        double zoomBeforeKey = (await view!.GetZoom())!.Value;
+        await AssertJavaScript("pressKeyOnMap", args: ["+", 50]);
+        await Task.Delay(1_000);
+
+        double zoomAfterKey = (await view.GetZoom())!.Value;
+        Assert.AreNotEqual(zoomBeforeKey, zoomAfterKey, 0.01,
+            "The zoom key did not change the view's zoom, so the user-change path was not exercised.");
+
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_500);
+
+        double zoomAfterRender = (await view.GetZoom())!.Value;
+        Log($"The zoom key moved the view from zoom {zoomBeforeKey} to {zoomAfterKey}; after a render that still "
+            + $"declares zoom {_panZoom} it is at {zoomAfterRender}.");
+        Assert.AreEqual(zoomAfterKey, zoomAfterRender, 0.01,
+            "A re-render that declares the same zoom moved the view back, undoing the user's zoom.");
+    }
+
+    // The runner reuses the component instance when it retries a failed test, so every field an attempt changed is put
+    // back before the next attempt builds its map. Otherwise a retry starts from the value the failed attempt set,
+    // and the "changed" declaration it then makes changes nothing.
+    private void ResetPanDeclarations()
+    {
+        _panLatitude = 46;
+        _panLongitude = 2;
+        _panZoom = 11;
+    }
+
+    // Waits until the view stops reporting a new center, so a measurement is not taken while a pan is still settling.
+    private static async Task<Point> WaitForSettledCenter(MapView view, int timeoutInMilliseconds = 10_000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutInMilliseconds);
+        Point center = (await view.GetCenter())!;
+
+        while (DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(400);
+            Point latest = (await view.GetCenter())!;
+
+            if (IsSameCenter(center, latest))
+            {
+                return latest;
+            }
+
+            center = latest;
+        }
+
+        return center;
+    }
+
+    private static bool IsSameCenter(Point first, Point second)
+    {
+        return Math.Abs(first.Longitude!.Value - second.Longitude!.Value) < 0.0001
+            && Math.Abs(first.Latitude!.Value - second.Latitude!.Value) < 0.0001;
+    }
+
+    private static bool IsNear(double? value, double expected)
+    {
+        return value is { } actual && Math.Abs(actual - expected) < 0.01;
+    }
+
+    // Polls a condition the browser settles asynchronously, failing with the message when it never holds.
+    private static async Task WaitUntil(Func<bool> condition, string message, int timeoutInMilliseconds = 5_000)
+    {
+        DateTime deadline = DateTime.UtcNow.AddMilliseconds(timeoutInMilliseconds);
+
+        while (!condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                Assert.Fail(message);
+            }
+
+            await Task.Delay(100);
+        }
+    }
+
+    [TestMethod]
+    public async Task TestCanHitViewReturnCountryPolygon(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <FeatureLayer Title="Countries">
+                        <PortalItem PortalItemId="ac80670eb213440ea5899bbf92a04998"/>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        
+        Point mapPoint = new Point(-74.0059, 40.7127);
+        await view!.AddGraphic(new Graphic(mapPoint, new SimpleMarkerSymbol(color: new MapColor("green"))));
+        ScreenPoint? screenPoint = await view!.ToScreen(mapPoint);
+        Assert.IsNotNull(screenPoint);
+        ViewHitTestResult? result = await view!.HitTest(screenPoint);
+        Assert.IsNotNull(result);
+    }
+
+    [TestMethod]
+    public async Task TestHitViewWithoutAFeatureReturnsEmptyResults(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map/>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // The /sketch-as-editor case: the hit test hits nothing and the caller enumerates Results. A Map with no
+        // declared layers gets the default OpenStreetMap tile placeholder basemap, and a raster tile layer yields
+        // no hit test result. Results is declared non-nullable, so an empty hit must arrive as an empty array
+        // rather than null.
+        ViewHitTestResult? result = await view!.HitTest(new ScreenPoint(10, 10));
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(result.Results,
+            "ViewHitTestResult.Results must be an empty array, not null, when the hit test hits nothing.");
+        Assert.HasCount(0, result.Results);
+    }
+
+    [TestMethod]
+    public async Task TestCanTakeScreenshot(Action renderHandler)
+    {
+        MapView? view = null;
+
+        AddMapRenderFragment(@<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                                     </Basemap>
+                                 </Map>
+                             </MapView>);
+        await WaitForMapToRender();
+
+        Screenshot? screenshot = await view!.TakeScreenshot();
+        Assert.IsNotNull(screenshot);
+        Assert.IsNotNull(screenshot.DataUrl);
+        Assert.IsTrue(screenshot.DataUrl.StartsWith("data:image/png;base64,"));
+
+        AddMapRenderFragment(@<img id="screenshot1" src="@screenshot.DataUrl" alt="screenshot" />);
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1);
+        await AssertJavaScript("assertImageExists", args: ["screenshot1"]);
+    }
+
+    [TestMethod]
+    public async Task TestCanTakeScreenshotWithOptions(Action renderHandler)
+    {
+        MapView? view = null;
+        FeatureLayer? layer = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer" Title="Countries">
+                        <PortalItem PortalItemId="ac80670eb213440ea5899bbf92a04998"/>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        
+        ScreenshotOptions options = new()
+        {
+            Width = 80,
+            Height = 80,
+            Format = ScreenshotFormat.Jpg,
+            LayerIds = [layer!.Id],
+            Quality = 50,
+            IgnoreBackground = true
+        };
+        Screenshot? screenshot = await view!.TakeScreenshot(options);
+        Assert.IsNotNull(screenshot);
+        Assert.IsNotNull(screenshot.DataUrl);
+        // Canvas/ArcGIS normalizes the "jpg" format to the MIME type image/jpeg, so the returned
+        // data URL is data:image/jpeg (not data:image/jpg). Accept either jpg/jpeg; still fails for png.
+        Assert.IsTrue(screenshot.DataUrl.StartsWith("data:image/jpeg;base64,")
+            || screenshot.DataUrl.StartsWith("data:image/jpg;base64,"));
+        
+        AddMapRenderFragment(@<img id="screenshot2" src="@screenshot.DataUrl" alt="screenshot" />);
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1);
+        await AssertJavaScript("assertImageExists", args: ["screenshot2"]);
+    }
+
+    [TestMethod]
+    public async Task TestCancellationTokenIsResetAfterRender(Action renderHandler)
+    {
+        MapView? view = null;
+        var changeCount = 0;
+
+        async Task OnExtentChanged(Extent extent)
+        {
+            try
+            {
+                Log("Extent changed");
+                Assert.IsNotNull(extent);
+                Task<Point?> centerTask = view!.GetCenter();
+                Task<double?> scaleTask = view.GetScale();
+                Task<Extent?> extentTask = view.GetExtent();
+                Task<double?> zoomTask = view.GetZoom();
+                await Task.WhenAll(centerTask, scaleTask, extentTask, zoomTask);
+                Point? center = centerTask.Result;
+                extent = extentTask.Result!;
+                double? zoom = zoomTask.Result;
+                double? scale = scaleTask.Result;
+                Assert.IsNotNull(center);
+                Assert.IsNotNull(extent);
+                Assert.IsNotNull(zoom);
+                Assert.IsNotNull(scale);
+                Log($"Center: {center}, Extent: {extent}, Zoom: {zoom}, Scale: {scale}");
+                changeCount++;
+            }
+            catch (Exception ex)
+            {
+                Log($"Error in Extent Changed Handler: {ex.Message}{Environment.NewLine}{ex.StackTrace}");
+
+                throw;
+            }
+        }
+
+        AddMapRenderFragment(@<MapView @ref="view" class="map-view"
+                                       OnViewRendered="renderHandler"
+                                       OnExtentChanged="OnExtentChanged"
+                                       EventRateLimitInMilliseconds="500"
+                                       MapRenderTimeoutInMilliseconds="2000">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisNavigation"/>
+                                     </Basemap>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        for (var i = 0; i < 10; i++)
+        {
+            // drag map for 1 second
+            await AssertJavaScript("dragMap", args: [1000]);
+
+            await Task.Delay(100);
+
+            await view!.SetCenter(new Point(0, 0));
+
+            await Task.Delay(100);
+
+            await AssertJavaScript("doubleClickOnMap");
+
+            await Task.Delay(100);
+
+            await AssertJavaScript("clickOnElementBySelector", args: ["calcite-button.zoom-in"]);
+
+            await Task.Delay(100);
+
+            await AssertJavaScript("clickOnElementBySelector", args: ["calcite-button.zoom-out"]);
+
+            await Task.Delay(100);
+        }
+
+        await Task.Delay(2000);
+
+        Assert.IsGreaterThan(0, changeCount, "No extent changes detected");
+    }
+
+    // Re-rendering a view with a value-equal Center must not move it. A page re-runs its markup after every event it
+    // handles, and `Center="@(new Point(2, 46))"` builds a new Point each time, so the view receives the same declared
+    // values on every render. Those values are not a request to go back: a GoTo has to survive the renders that follow
+    // it. Before the fix, `updateView` compared the declared center with the live one, read the unchanged markup as a
+    // change, and snapped the view back to the declared center.
+    [TestMethod]
+    public async Task TestDeclaredCenterDoesNotUndoGoToOnRerender(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="renderHandler"
+                      Center="@(new Point(2, 46))" Zoom="6">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        await view!.GoTo(new Point(-74.0059, 40.7127),
+            new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.05]);
+
+        // This is the page's event-handler re-render: the markup runs again and declares the same center in a new Point.
+        await InvokeAsync(StateHasChanged);
+
+        // Give the render's view update time to land. Without the fix it has moved the view by now, and the assertion
+        // below is the one that catches it.
+        await Task.Delay(1_500);
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.05]);
+
+        // A second render, to prove the first one left no pending change behind.
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(1_500);
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.05]);
+    }
+
+    // The same guarantee at the other end of the render: the build applies the page's declared values, and a GoTo
+    // made before the first render that follows must not be undone by it. This is the shape of the "Group Layers"
+    // sample, which navigates from its own OnViewRendered handler.
+    [TestMethod]
+    public async Task TestGoToFromOnViewRenderedSurvivesTheRenderThatFollows(Action renderHandler)
+    {
+        MapView? view = null;
+
+        async Task OnViewRendered()
+        {
+            await view!.GoTo(new Point(-74.0059, 40.7127),
+                new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+            renderHandler.Invoke();
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="OnViewRendered"
+                      Center="@(new Point(2, 46))" Zoom="6">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // The render that follows the callback is where the declared, unchanged center used to win.
+        await Task.Delay(1_500);
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.05]);
+    }
+
+    // Parameters a page binds to its own fields, the way the navigation sample binds Latitude, Longitude, Zoom,
+    // and Rotation. Every committed value must reach the view, not only the first.
+    private double _boundLatitude = 34.027;
+    private double _boundLongitude = -118.805;
+    private double _boundZoom = 11;
+    private double _boundRotation;
+    private int _extentChangeCount;
+
+    // Bound the same way, for the keyboard test, so it shares no state with the test above.
+    private double _keyboardLatitude = 34.027;
+    private double _keyboardLongitude = -118.805;
+    private double _keyboardZoom = 11;
+
+    // Declared near France, the way the samples declare their view. `Extent` is declared as well as the center so a
+    // pan arms the component's own `ExtentChangedInJs` flag, which used to refuse every later markup change.
+    private double _panLatitude = 46;
+    private double _panLongitude = 2;
+    private double _panZoom = 11;
+    private Extent _panExtent = new(-3, 44, 7, 48);
+    private Point _centerPoint = new(2, 46);
+}

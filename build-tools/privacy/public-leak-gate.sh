@@ -22,9 +22,12 @@
 # absolute path of the developer's checkout into its debug directory.
 #
 # The gate's own machinery is excluded from the content check, because it necessarily contains the
-# marker patterns. Only these three paths are excluded, by exact path rather than by prefix, so a
-# leak cannot hide under a folder name. A change to any of them is reviewed at pull request time,
-# which is the control that covers them.
+# marker patterns. Only these three paths are excluded, and match_content compares the whole path
+# rather than handing the list to a Git pathspec, because a pathspec also excludes descendants and a
+# leak would then hide under a folder named after an excluded file. A change to any of the three is
+# reviewed at pull request time, which is the control that covers them. The test suite is not among
+# them: it assembles every marker from fragments at run time, so its committed bytes carry no marker
+# and the gate scans them.
 
 set -uo pipefail
 
@@ -46,6 +49,9 @@ readonly PATH_RULES=(
 
 # Content markers, as extended regular expressions, written as "<pattern>|<rule label>".
 #
+# The pattern and the label are split on the last `|`, so a pattern may contain alternation. The labels
+# never do.
+#
 # The dotted form `dymaptic.GeoBlazor.CodeGen` on its own is deliberately NOT a marker: naming the
 # assembly in InternalsVisibleTo is an accepted disclosure, because the generator's name is not the
 # secret - its contents are. Every rule below therefore requires more than the bare name: a drive
@@ -54,11 +60,24 @@ readonly PATH_RULES=(
 # The owner/repo rule goes beyond the other marker rules, and is here because the invariant bans
 # issue and pull request references outright. A test comment naming issues in a private tracker is
 # exactly that.
+#
+# The two rules after it carry that ban to the forms a slash could not catch.
+#
+# The first is the tracker's own coinage for an issue. It is anchored to the start of a word, because
+# the coinage is a contraction of "git" and "issue" and an ordinary identifier such as `logIssue`
+# otherwise ends in the same letters. The second names one of the generator's issues. The generator's
+# name alone is an accepted disclosure, so the number is what makes it fire, and a citation can put
+# `issue` between the two or separate them with a colon: `CodeGen#1133`, `CodeGen #1133`,
+# `CodeGen issue #1133`, and the qualified forms of each all match. Both rules run case-insensitively,
+# because a Git repository's name is case-insensitive and `geoblazor.codegen#1133` is the same
+# reference as `GeoBlazor.CodeGen#1133`.
 readonly CONTENT_RULES=(
     '[A-Za-z]:[\\/]+dymaptic\.GeoBlazor\.CodeGen|generator absolute path'
     'dymaptic\.GeoBlazor\.CodeGen[\\/][^:]*\.cs:line|generator stack trace'
     'dymaptic\.Licensing\.|licensing namespace'
     'dymaptic[\\/]dymaptic\.GeoBlazor\.CodeGen|private repository name'
+    '(^|[^A-Za-z])gissue|private tracker name'
+    '((dymaptic\.)?GeoBlazor\.)?CodeGen[[:space:]:,-]*(issues?[[:space:]:,-]*)?#[0-9]+|private generator issue reference'
 )
 
 die() {
@@ -106,18 +125,32 @@ match_paths() {
 }
 
 # Prints "<rule>\t<path>" once per rule that fires in one tree. $1 is a commit or a ref.
+#
+# The exclusion is applied here, to the matched path, rather than with a Git `:(exclude)` pathspec. A
+# pathspec also excludes every path beneath the name it matches, so a commit that replaced one of the
+# excluded files with a directory of the same name would put its contents outside the scan while the
+# report still called the gate clean. Comparing the whole path cannot do that.
 match_content() {
-    local ref="$1" rule pattern matched path
-    local -a excludes
+    local ref="$1" rule pattern matched path excluded skip
 
-    mapfile -t excludes < <(printf ':(exclude)%s\n' "${EXCLUDED_PATHS[@]}")
+    # -i on purpose: a repository's name is case-insensitive on GitHub, so a citation that spells the
+    # generator's name in another case names the same private issue. The drive-letter and stack-frame
+    # rules already accept either case, so nothing in the set depends on case sensitivity.
     for rule in "${CONTENT_RULES[@]}"; do
         pattern="${rule%|*}"
         while IFS= read -r matched; do
             [[ -n "$matched" ]] || continue
             path="${matched#"$ref":}"
-            printf '%s\t%s\n' "${rule#*|}" "$path"
-        done < <(git grep -l -E -e "$pattern" "$ref" -- . "${excludes[@]}" 2>/dev/null)
+            skip=false
+            for excluded in "${EXCLUDED_PATHS[@]}"; do
+                if [[ "$path" == "$excluded" ]]; then
+                    skip=true
+                    break
+                fi
+            done
+            [[ $skip == true ]] && continue
+            printf '%s\t%s\n' "${rule##*|}" "$path"
+        done < <(git grep -l -i -E -e "$pattern" "$ref" -- . 2>/dev/null)
     done
 }
 

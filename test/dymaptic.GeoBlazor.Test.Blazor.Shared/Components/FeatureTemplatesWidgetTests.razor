@@ -1,0 +1,112 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    private const string TemplatesContainerId = "feature-templates-widget-container";
+
+    // Regression test for "Fix widgets losing their view connection when relocated via ContainerId".
+    // buildJsFeatureTemplatesWidgetGenerated must set referenceElement on <arcgis-feature-templates>;
+    // without it the relocated element never initializes and renders at zero size. The existing
+    // FeatureTableWidgetTests.TestCanRenderWithContainerId only asserts the C# ContainerId value, which
+    // stays correct either way, so it cannot catch this.
+    [TestMethod]
+    public async Task TestFeatureTemplatesWidgetRelocatedByContainerIdKeepsViewConnection(Action renderHandler)
+    {
+        FeatureTemplatesWidget? widget = null;
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView class="map-view" OnViewRendered="renderHandler"
+                         Longitude="-117.18" Latitude="34.06" Zoom="14">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisDarkGrayBase" />
+                        </Basemap>
+                        <FeatureLayer @ref="layer"
+                                      OutFields="@(["*"])"
+                                      Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/IncidentsReport/FeatureServer/0" />
+                    </Map>
+                    <FeatureTemplatesWidget @ref="widget"
+                                            ContainerId="@TemplatesContainerId"
+                                            Layers="@(layer is null ? null : [layer])" />
+                </MapView>
+                <div id="@TemplatesContainerId" style="width: 300px; height: 200px;"></div>
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+
+        await Task.Delay(2000); // wait for the web component to relocate and render
+
+        // The widget's own state was never the broken part - ContainerId reads back correctly even
+        // when the relocated element is disconnected from the view and rendering at zero size.
+        Assert.IsNotNull(widget);
+        Assert.AreEqual(TemplatesContainerId, widget!.ContainerId);
+
+        await AssertJavaScript("relocatedWidgetAsserts.assertRelocatedWidgetIsSized",
+            args: [TemplatesContainerId, "arcgis-feature-templates"]);
+        await AssertJavaScript("relocatedWidgetAsserts.assertRelocatedWidgetReferencesView",
+            args: [TemplatesContainerId, "arcgis-feature-templates"]);
+    }
+
+    // Regression test: IFeatureTemplatesLayer built no case for a
+    // FeatureLayer, so the widget element received the serialized DTO and its template list stayed empty.
+    [TestMethod]
+    public async Task TestFeatureTemplatesWidgetReceivesTheLiveLayerWithItsTemplates(Action renderHandler)
+    {
+        FeatureTemplatesWidget? widget = null;
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView class="map-view" OnViewRendered="renderHandler"
+                         Longitude="-117.18" Latitude="34.06" Zoom="14">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisDarkGrayBase" />
+                        </Basemap>
+                        <FeatureLayer @ref="layer"
+                                      OutFields="@(["*"])"
+                                      Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/IncidentsReport/FeatureServer/0" />
+                    </Map>
+                    <FeatureTemplatesWidget @ref="widget"
+                                            Layers="@(layer is null ? null : [layer])" />
+                </MapView>
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+
+        Assert.IsNotNull(widget);
+        Assert.IsNotNull(layer);
+
+        // Assert the declarative `Layers` binding before calling SetLayers, otherwise the imperative
+        // call overwrites it and a regression in the declarative path would go unnoticed. The assert
+        // polls internally, so no fixed delay is needed here.
+        await AssertJavaScript("featureTemplatesLayerAsserts.assertWidgetLayerIsTheMapsLiveLayer",
+            args: ["arcgis-feature-templates", widget.Id]);
+
+        await widget.SetLayers([layer]);
+
+        await AssertJavaScript("featureTemplatesLayerAsserts.assertWidgetLayerIsTheMapsLiveLayer",
+            args: ["arcgis-feature-templates", widget.Id]);
+
+        // The read-back works by forcing `selectedTemplate` to a synthetic plain object via
+        // Object.defineProperty in setSelectedTemplateForReadback. That exercises the
+        // ILayerWithFeatureTemplatesUnion default -> buildDotNetLayer path for a live FeatureLayer;
+        // it does not reflect a real user selection.
+        await AssertJavaScript("featureTemplatesLayerAsserts.setSelectedTemplateForReadback",
+            args: ["arcgis-feature-templates", widget.Id]);
+
+        TemplateListItem? selectedTemplate = await widget.GetSelectedTemplate();
+        Assert.IsNotNull(selectedTemplate);
+        Assert.IsNotNull(selectedTemplate.TemplateListItemLayer);
+        FeatureLayer actual = Assert.IsInstanceOfType<FeatureLayer>(selectedTemplate.TemplateListItemLayer);
+        Assert.AreNotEqual(Guid.Empty, actual.Id);
+        Assert.AreEqual(layer!.Id, actual.Id);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(actual.ArcGISLayerId));
+        Assert.AreEqual(layer.ArcGISLayerId, actual.ArcGISLayerId);
+    }
+}

@@ -14,7 +14,7 @@
 //
 // Exit codes:
 //   0  Build step completed (marker file removed)
-//   1  Timed out waiting
+//   2  Timed out or marker was stale — caller must reacquire before building
 
 if (args.Length < 1 || args[0] is "-h" or "--help")
 {
@@ -22,12 +22,13 @@ if (args.Length < 1 || args[0] is "-h" or "--help")
     Console.WriteLine();
     Console.WriteLine("Exit codes:");
     Console.WriteLine("  0  Build step completed (marker removed)");
-    Console.WriteLine("  1  Timed out waiting");
+    Console.WriteLine("  2  Timed out or stale marker (reacquire before building)");
     return args.Length > 0 ? 0 : 1;
 }
 
 string runningFilePath = args[0];
 int timeoutSeconds = args.Length > 1 && int.TryParse(args[1], out int t) ? t : 120;
+const int staleMinutes = 5;
 
 // If the marker file doesn't exist, the build step already completed (or was never started)
 if (!File.Exists(runningFilePath))
@@ -39,7 +40,7 @@ if (!File.Exists(runningFilePath))
 try
 {
     var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(runningFilePath);
-    if (age.TotalMinutes > 5)
+    if (age.TotalMinutes > staleMinutes)
     {
         Console.WriteLine($"Marker file {Path.GetFileName(runningFilePath)} is stale ({age.TotalMinutes:F0} min old). Removing it and proceeding.");
         File.Delete(runningFilePath);
@@ -61,10 +62,16 @@ while (File.Exists(runningFilePath))
 {
     if (DateTime.UtcNow >= deadline)
     {
-        Console.WriteLine($"Timed out after {timeoutSeconds}s waiting for {Path.GetFileName(runningFilePath)} to be removed.");
-        Console.WriteLine("Removing stale marker and proceeding.");
+        var age = DateTime.UtcNow - File.GetLastWriteTimeUtc(runningFilePath);
+        if (age.TotalMinutes <= staleMinutes)
+        {
+            Console.WriteLine($"Timed out after {timeoutSeconds}s, but the marker is still fresh. The caller must reacquire.");
+            return 2;
+        }
+
+        Console.WriteLine("Removing a genuinely stale marker. The caller must still reacquire before building.");
         try { File.Delete(runningFilePath); } catch { }
-        return 0;
+        return 2;
     }
 
     Thread.Sleep(pollMs);

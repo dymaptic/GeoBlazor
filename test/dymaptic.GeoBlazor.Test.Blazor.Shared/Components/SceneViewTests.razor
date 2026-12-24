@@ -1,0 +1,256 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestSceneViewAppliesZoomAtBuild(Action renderHandler)
+    {
+        // The value asserted is 5 rather than the samples' 1 because a global scene cannot zoom out past the whole
+        // globe, so a request below its minimum clamps there and would assert ArcGIS's clamp instead of the zoom.
+        // Before the fix the scene ignored the parameter entirely and opened at its own default.
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Zoom="5" MapRenderTimeoutInMilliseconds="180000"
+                       OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        double? zoom = await view!.GetZoom();
+        Assert.IsNotNull(zoom, "SceneView reported no zoom after rendering.");
+        Assert.AreEqual(5d, zoom.Value, 0.1,
+            $"SceneView opened at zoom {zoom} instead of the Zoom=5 it was given.");
+    }
+
+    [TestMethod]
+    public async Task TestSceneViewAppliesZoomAlongsideLatitudeAndLongitude(Action renderHandler)
+    {
+        // The samples/basemaps repro: a SceneView with Zoom AND Latitude/Longitude. The coordinates arrive as a
+        // camera, and that camera's altitude is the markup's elevation, which is 0 when none is named, so the zoom
+        // has to reach the view after the camera does. Before the fix this opened at zoom 23.79, a scene a few
+        // meters wide.
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Zoom="5" Latitude="34.01" Longitude="-118.82"
+                       MapRenderTimeoutInMilliseconds="180000" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        double? zoom = await view!.GetZoom();
+        Assert.IsNotNull(zoom, "SceneView reported no zoom after rendering.");
+        Assert.AreEqual(5d, zoom.Value, 0.1,
+            $"A SceneView with Zoom=5 and a latitude/longitude opened at zoom {zoom}.");
+    }
+
+    [TestMethod]
+    public async Task TestSceneViewLeavesAnExplicitCameraAlone(Action renderHandler)
+    {
+        // An explicit Camera is the full observation point, so it wins over a Zoom the way it already wins over the
+        // latitude/longitude shorthand. The camera named here sits 500 km up, an altitude far from the one zoom 5
+        // implies, so a scene that applied the zoom instead would land nowhere near it.
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Zoom="5" MapRenderTimeoutInMilliseconds="180000"
+                       Camera="@(new Camera(position: new Point(longitude: -118.82, latitude: 34.01, z: 500_000),
+                           tilt: 45))"
+                       OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        double? zoom = await view!.GetZoom();
+        Assert.IsNotNull(zoom, "SceneView reported no zoom after rendering.");
+        Assert.AreNotEqual(5d, zoom.Value, 0.5,
+            $"An explicit Camera should win over Zoom=5, but the scene reported the zoom it was given: {zoom}.");
+
+        // The camera's own altitude is the decisive check: a scene that applied Zoom=5 instead would sit some
+        // millions of metres up, so a camera still at the 500 km the markup named shows the zoom did not move it.
+        Camera? camera = await view.GetCamera();
+        Assert.IsNotNull(camera, "SceneView reported no camera after rendering.");
+        Assert.IsNotNull(camera!.Position, "The rendered camera carried no position.");
+        Assert.AreEqual(500_000d, camera.Position!.Z!.Value, 50_000d,
+            "The rendered camera lost the altitude the markup gave it, so the zoom moved it.");
+    }
+
+    [TestMethod]
+    public async Task TestSceneViewPrefersScaleOverZoom(Action renderHandler)
+    {
+        // Scale and Zoom name the same distance, so the scene reads them the way a MapView does: scale first.
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Scale="50000000" Zoom="5"
+                       MapRenderTimeoutInMilliseconds="180000" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        double? scale = await view!.GetScale();
+        double? zoom = await view.GetZoom();
+        Assert.IsNotNull(scale, "SceneView reported no scale after rendering.");
+        Assert.AreEqual(50_000_000d, scale.Value, 500_000d,
+            $"A SceneView with Scale and Zoom applied a scale of {scale} instead of the Scale it was given.");
+        Assert.AreNotEqual(5d, zoom!.Value, 0.5,
+            "Scale should win over the Zoom on the same scene, but the scene reported the Zoom.");
+    }
+
+    // A camera carries a position, a tilt, a heading, and a field of view together, and a page can declare only the
+    // first two. Declaring a new Tilt must move only the tilt: a render that rebuilt the camera from the unchanged
+    // declared position would put it back after a GoTo, the scene-side form of the MapView bug where a re-render undid
+    // a GoTo. The camera is asserted rather than the view's center, because tilting a camera at a fixed position moves
+    // the center on its own, which would hide both a missing tilt and a moved position.
+    [TestMethod]
+    public async Task TestSceneViewTiltChangeKeepsTheGoToPosition(Action renderHandler)
+    {
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Latitude="46" Longitude="2" Tilt="@_sceneTilt"
+                       Zoom="4" MapRenderTimeoutInMilliseconds="180000" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        // The build applied the declared tilt.
+        await AssertJavaScript("assertViewNumberProperty", args: ["camera.tilt", 20, 0.5]);
+
+        await view!.GoTo(new Point(-74.0059, 40.7127),
+            new GoToOptions3D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.1]);
+        await AssertJavaScript("goToAsserts.rememberCameraPosition");
+
+        // Declare a new tilt. The position was not re-declared, so the camera must stay where the GoTo left it.
+        _sceneTilt = 45;
+        await InvokeAsync(StateHasChanged);
+        await Task.Delay(2_000);
+
+        // The new tilt reached the camera, and it moved nothing else.
+        await AssertJavaScript("assertViewNumberProperty", args: ["camera.tilt", 45, 0.5]);
+        await AssertJavaScript("goToAsserts.assertCameraPositionUnchanged", args: [0.001]);
+    }
+
+    [TestMethod]
+    public async Task TestProjectedSceneViewCameraHonorsDeclaredCenterAtBuild(Action renderHandler)
+    {
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Latitude="@_projectedSceneLatitude"
+                       Longitude="@_projectedSceneLongitude" MapRenderTimeoutInMilliseconds="180000"
+                       OnViewRendered="renderHandler">
+                <SpatialReference Wkid="102003" />
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        await AssertJavaScript("cameraAsserts.assertCameraCenteredOn",
+            args: [_projectedSceneLongitude, _projectedSceneLatitude, 0.01]);
+        await AssertJavaScript("cameraAsserts.assertCameraSpatialReference", args: [102003]);
+    }
+
+    [TestMethod]
+    public async Task TestProjectedSceneViewCameraHonorsDeclaredCenterAfterUpdate(Action renderHandler)
+    {
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Latitude="@_projectedSceneLatitude"
+                       Longitude="@_projectedSceneLongitude" MapRenderTimeoutInMilliseconds="180000"
+                       OnViewRendered="renderHandler">
+                <SpatialReference Wkid="102003" />
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+
+        _projectedSceneLatitude = 40.0;
+        _projectedSceneLongitude = -105.0;
+        await InvokeAsync(StateHasChanged);
+
+        await AssertJavaScript("cameraAsserts.assertCameraCenteredOn",
+            args: [_projectedSceneLongitude, _projectedSceneLatitude, 0.01]);
+        await AssertJavaScript("cameraAsserts.assertCameraSpatialReference", args: [102003]);
+    }
+
+    // Navigating away from a 3D page removes the SceneView while it may still be initializing. The view owns its map,
+    // so the map has to be torn down with the view rather than ahead of it: Blazor often delivers the child Map's
+    // dispose first, and destroying the map there made the initializing scene throw reading
+    // `map.ground.undergroundColor`. The Basemap and the Ground are here because the map owns them the same way.
+    [TestMethod]
+    public async Task TestSceneViewRemovedWhileInitializingTearsDownItsMapWithTheView()
+    {
+        await AssertJavaScript("viewTeardownAsserts.beginCapture");
+
+        SceneView? view = null;
+        AddMapRenderFragment(
+            @<SceneView @ref="view" Class="map-view" Latitude="34.01" Longitude="-118.82" Zoom="5"
+                       MapRenderTimeoutInMilliseconds="180000">
+                <Map Ground="@("world-elevation")">
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+        await InvokeAsync(StateHasChanged);
+
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/viewTeardownAsserts.js");
+        string viewState = "none";
+
+        // Remove the scene as soon as the build has given the view its map: that is the window navigation hits.
+        for (int attempt = 0; attempt < 600 && viewState == "none"; attempt++)
+        {
+            await Task.Delay(20);
+
+            if (view is not null)
+            {
+                viewState = await module.InvokeAsync<string>("holdSceneView",
+                    nameof(TestSceneViewRemovedWhileInitializingTearsDownItsMapWithTheView), view.Id.ToString());
+            }
+        }
+
+        Assert.AreNotEqual("none", viewState, "The SceneView never received its map.");
+        Log($"Removed the scene while its view was {viewState}.");
+
+        await RemoveMapRenderFragment();
+        await AssertJavaScript("viewTeardownAsserts.assertViewOwnedTeardown");
+    }
+
+    private double _sceneTilt = 20;
+    private double _projectedSceneLatitude = 34.01;
+    private double _projectedSceneLongitude = -118.82;
+}

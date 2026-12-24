@@ -1,10 +1,40 @@
-# This workflow will build a .NET project
-# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-net
+# Release build
+#
+# A push that touches only Markdown cannot change what a package contains, so it does not cut a
+# release. Neither does a push that did not come from a release PR, such as a Dependabot merge: only a
+# merged PR from develop or release/*, or a manual run, publishes. A release builds and smoke-tests the library package, packs the project
+# templates at the same version, tags a GitHub release, and publishes dymaptic.GeoBlazor and
+# dymaptic.GeoBlazor.Templates to NuGet.org. The release waits for the package smoke test, the
+# library push waits for the release, and the templates push waits for the library push, so a run
+# that cannot publish the library never publishes templates that point at it.
+#
+# A second push while a release is running waits for that run instead of racing it. Two runs
+# computing the same version from NuGet.org would each push a different pair of packages under one
+# tag, and --skip-duplicate would report both pairs as a success.
+#
+# The release also carries the API documentation that GeoBlazor.com renders, and the run tells that
+# repository to rebuild its docs from it. The jobs involved are:
+#
+#   release-gate     decides whether this push is a release, and finds the PR whose description becomes
+#                    the release notes. Every job below is skipped when it says no.
+#   package          the reusable package build: library, unit tests, dymaptic.GeoBlazor, and its
+#                    smoke test.
+#   templates        packs dymaptic.GeoBlazor.Templates at the version `package` computed, so a
+#                    release never ships templates that point at a library version nobody published.
+#   docs             builds the library a second time with DefaultDocumentation on, and zips the
+#                    generated *.md files as geoblazor-docs.zip. This is the long job in this
+#                    workflow: a full Release build plus a page per public type, 50-65 minutes.
+#   github-release   attaches both packages, that zip, and the sourcemaps zip to the release, so a
+#                    release without its docs or sourcemaps asset fails here rather than in
+#                    GeoBlazor.com's workflow.
+#   nuget-push       publishes dymaptic.GeoBlazor to NuGet.org.
+#   nuget-push-templates  publishes dymaptic.GeoBlazor.Templates to NuGet.org.
+#   docs-notify      sends a repository_dispatch of type geoblazor-release to GeoBlazor.com, whose
+#                    .github/workflows/build-docs.yml downloads geoblazor-docs.zip from this release
+#                    and regenerates the site from it.
 
 name: Main Branch Release Build
 
-# A push that touches only Markdown cannot change what a package contains, so it does not cut a
-# release. Every other push to main still builds, tags, and publishes Core and Pro to NuGet.org.
 on:
   push:
     branches: [ "main" ]
@@ -12,121 +42,367 @@ on:
       - '**/*.md'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# One release at a time. The library and the templates both publish a version that is computed from
+# NuGet.org at run time, so two overlapping runs would compute the same version and interleave the two
+# packages under one tag. Queued rather than canceled: a release that has started has to finish. A group
+# holds one running and one waiting run, so a third arrival replaces the waiting one. That is intended:
+# every run recomputes its version from NuGet.org, so the run that does start releases whatever is
+# current, and nothing queued is left describing a commit that no longer matters.
+concurrency:
+  group: main-release
+  cancel-in-progress: false
+
 jobs:
-  build: 
+  # Dependabot security updates always target the default branch, so publishing on every push would ship
+  # an unplanned version each time one merged. The head branch has to live in this repository, because a
+  # fork can name its branch develop too.
+  release-gate:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      should-release: ${{ steps.check.outputs.should-release }}
+      pr-number: ${{ steps.check.outputs.pr-number }}
     steps:
-    - name: Generate Github App token
-      uses: actions/create-github-app-token@v2
-      id: app-token
-      with:
-        app-id: ${{ secrets.SUBMODULE_APP_ID }}
-        private-key: ${{ secrets.SUBMODULE_PRIVATE_KEY }}
-        owner: ${{ github.repository_owner }}
-        repositories: 'GeoBlazor'
-    
-    # Checkout the repository to the GitHub Actions runner
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        token: ${{ steps.app-token.outputs.token }}
-        repository: ${{ github.repository }}
-        ref: ${{ github.ref }}
-        
-    - name: Setup .NET
-      uses: actions/setup-dotnet@v4
-      with:
-        dotnet-version: 10.x
-          
-    - name: Update NPM
-      uses: actions/setup-node@v4
-      with:
-        node-version: '>=22.11.0'
-        check-latest: 'true'
+      - name: Check for a release PR
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.base.ref == "main" and .merged_at != null)][0] // empty')
+          number=$(jq -r '.number // empty' <<< "$pr")
+          head_ref=$(jq -r '.head.ref // empty' <<< "$pr")
+          head_repo=$(jq -r '.head.repo.full_name // empty' <<< "$pr")
+          echo "pr-number=$number" >> "$GITHUB_OUTPUT"
 
-    - name: Clean node_modules
-      shell: pwsh
-      run: |
-        Remove-Item -Recurse -Force ./pro/src/dymaptic.GeoBlazor.Pro/node_modules -ErrorAction SilentlyContinue
-        Remove-Item -Recurse -Force ./src/dymaptic.GeoBlazor.Core/node_modules -ErrorAction SilentlyContinue
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            should_release=true
+          elif [ "$head_repo" = "$GITHUB_REPOSITORY" ] && [[ "$head_ref" == "develop" || "$head_ref" == release/* ]]; then
+            should_release=true
+          else
+            should_release=false
+            echo "::notice::No release: this push came from '${head_ref:-no PR}', not develop or release/*."
+          fi
+          echo "should-release=$should_release" >> "$GITHUB_OUTPUT"
 
-    - name: Update NPM
-      uses: actions/setup-node@v4
-      with:
-        node-version: '>=22.11.0'
-        check-latest: 'true'
-      
-      # This runs the main GeoBlazor build script for Core and Pro
-    - name: Build GeoBlazor
-      shell: pwsh
-      run: |
-        dotnet ./build-tools/win-x64/GeoBlazorBuild.dll -pro -xml -pkg -pub -c "Release"
-      
-      # xmllint is a dependency of the copy steps below
-    - name: Install xmllint
-      shell: bash
-      run: |
-        sudo apt update
-        sudo apt install -y libxml2-utils
-    
-      # This step will copy the version number from the Directory.Build.props file to an environment variable
-    - name: Copy Build Version
-      run: |
-        CORE_VERSION=$(xmllint --xpath "//PropertyGroup/CoreVersion/text()" ./Directory.Build.props)
-        echo "CORE_VERSION=$CORE_VERSION" >> $GITHUB_ENV
-        
-      # Copies the nuget packages to the artifacts directory
-    - name: Upload nuget artifact
-      uses: actions/upload-artifact@v4.6.0
-      with:
-        name: .core-nuget
-        path: ./dymaptic.GeoBlazor.Core.*.nupkg
+  package:
+    needs: [ release-gate ]
+    if: needs.release-gate.outputs.should-release == 'true'
+    uses: ./.github/workflows/package-build.yml
+    with:
+      publish-version: true
+      retention-days: 90
 
-    - name: Upload Pro nuget artifact
-      uses: actions/upload-artifact@v4.6.0
-      with:
-        name: .pro-nuget
-        path: ./dymaptic.GeoBlazor.Pro.*.nupkg
+  # The project templates, packed at the version the library publishes. BuildTemplates stamps that version
+  # into each template's package reference, so a version of its own would point a fresh project at a library
+  # that is not on NuGet.org. It runs the build script from source for the same reason package-build.yml does:
+  # the compiled copies under build-tools/<rid>/ are refreshed by hand and can lag the script. Do not pass -i,
+  # which would install the templates onto the runner instead of only packing them.
+  templates:
+    needs: [ package ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
-      # This step will copy the PR description to an environment variable
-    - name: Copy PR Release Notes
-      run: |
-        PR_DESCRIPTION=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-        "https://api.github.com/repos/${{ github.repository }}/pulls?state=closed&sort=updated&direction=desc" | \
-        jq -r '.[0].body')
-        DESC_PLUS_EOF="${PR_DESCRIPTION}"
-        echo "PR_DESCRIPTION<<EOF" >> $GITHUB_ENV
-        echo "$DESC_PLUS_EOF" >> $GITHUB_ENV
-        echo "EOF" >> $GITHUB_ENV
-    
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
 
-      # Creates a GitHub Release based on the Version and the PR description
-    - name: Create Release
-      uses: softprops/action-gh-release@v1
-      with:
-        body: ${{env.PR_DESCRIPTION}}
-        tag_name: "v${{env.CORE_VERSION}}"
-        generate_release_notes: true
-        prerelease: false
-        files: |
-          ./src/dymaptic.GeoBlazor.Core/bin/Release/dymaptic.GeoBlazor.Core.*.nupkg
-          ./pro/src/dymaptic.GeoBlazor.Pro/bin/Release/dymaptic.GeoBlazor.Pro.*.nupkg
+      - name: Pack the project templates
+        env:
+          LIBRARY_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          dotnet run --no-launch-profile ./build-tools/build-scripts/BuildTemplates.cs -- -c "$LIBRARY_VERSION"
+          # BuildTemplates rewrites the template's package pins from live NuGet.org search results and copies
+          # templates/Pages/*.razor over the content copies, neither of which is committed. This summary names
+          # the tracked files it rewrote and by how much, so the run log shows where the published package
+          # and the tagged source parted ways.
+          git --no-pager diff --stat -- templates/ || true
 
-  # This step will publish the Core and Pro NuGet packages to NuGet.org
+      - name: Collect templates package
+        env:
+          LIBRARY_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          package="templates/bin/Release/dymaptic.GeoBlazor.Templates.${LIBRARY_VERSION}.nupkg"
+          if [ ! -f "$package" ]; then
+            echo "::error::$package was not produced. A release without the templates package leaves dotnet new install dymaptic.GeoBlazor.Templates on the previous version."
+            exit 1
+          fi
+          mkdir -p artifacts/templates-packages
+          cp "$package" artifacts/templates-packages/
+
+      # The only check on the package's contents before it reaches NuGet.org: the template engine has to
+      # read every template this package claims to carry. Instantiating a project and building it would
+      # catch more, and is worth adding later, but it needs a second SDK band (the default framework is
+      # net11.0 and this job runs the 10.x SDK) and the library package as a feed, and no run of this
+      # workflow can be exercised without dispatching it.
+      - name: Smoke-test the templates package
+        run: |
+          set -euo pipefail
+          package=$(ls artifacts/templates-packages/dymaptic.GeoBlazor.Templates.*.nupkg)
+          hive="$RUNNER_TEMP/template-hive"
+          dotnet new install "$package" --debug:custom-hive "$hive"
+          listed=$(dotnet new list --debug:custom-hive "$hive")
+          # Match whole words: a substring test would let geoblazor-maui-web stand in for geoblazor, so a
+          # package missing both the Web App and the MAUI template could still pass.
+          for name in geoblazor geoblazor-wasm geoblazor-maui geoblazor-maui-web; do
+            if ! grep -qE "(^|[[:space:]])${name}([[:space:]]|$)" <<< "$listed"; then
+              echo "::error::the packed templates package does not offer $name, so publishing it would leave that template on the previous version."
+              exit 1
+            fi
+          done
+
+      - name: Upload templates artifact
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: nuget-templates-package
+          retention-days: 90
+          path: ./artifacts/templates-packages/dymaptic.GeoBlazor.Templates.*.nupkg
+
+  # The API reference GeoBlazor.com publishes. DefaultDocumentation runs as part of a Release build
+  # with GenerateDocs=true, which the build script passes with -docs; -xml is required too, because
+  # the project turns GenerateDocumentationFile off when GenerateXmlComments is false and the docs
+  # generator reads that file. `-v current` keeps the version from Directory.Build.props, so this job
+  # neither bumps it nor asks NuGet.org anything: nothing here is published.
+  docs:
+    needs: [ release-gate ]
+    if: needs.release-gate.outputs.should-release == 'true'
+    runs-on: ubuntu-latest
+    # 50-65 minutes measured for this build; the headroom absorbs a cold NuGet and npm restore.
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '>=22.11.0'
+          check-latest: 'true'
+
+      # This runs the build script from source on purpose, for the reason package-build.yml gives:
+      # the compiled copies under build-tools/<rid>/ are refreshed by hand and can lag the script.
+      - name: Build GeoBlazor with documentation
+        run: |
+          dotnet run --no-launch-profile ./build-tools/build-scripts/GeoBlazorBuild.cs -- \
+            -docs -xml -v current -c "Release"
+
+      # DefaultDocumentation writes one *.md per public type into src/dymaptic.GeoBlazor/Documentation,
+      # which is git-ignored and absent until this build fills it. That path is the project directory
+      # plus DefaultDocumentationFolder, resolved against the build's working directory, and the build
+      # script runs from the project directory; a build started from the repository root would write
+      # <root>/Documentation instead. The archive holds the pages at its root, which is the layout
+      # GeoBlazor.com's DocsGenerator.Compiler reads, and the names are stored without a leading `./`
+      # so nothing extracts into a folder of its own.
+      - name: Package the documentation as geoblazor-docs.zip
+        run: |
+          set -euo pipefail
+          docs=src/dymaptic.GeoBlazor/Documentation
+
+          if [ ! -d "$docs" ]; then
+            echo "::error::$docs does not exist. The docs build did not run DefaultDocumentation; check that the build above still passes -docs -xml."
+            exit 1
+          fi
+
+          page_count=$(find "$docs" -type f -name '*.md' | wc -l)
+          if [ "$page_count" -eq 0 ]; then
+            echo "::error::$docs holds no *.md files. Attaching an empty archive would leave GeoBlazor.com's docs job with nothing to generate."
+            exit 1
+          fi
+          echo "Packaging $page_count documentation pages"
+
+          mkdir -p artifacts/docs
+          (
+            cd "$docs"
+            find . -type f -name '*.md' -print | sed 's|^\./||' | \
+              zip -q "$GITHUB_WORKSPACE/artifacts/docs/geoblazor-docs.zip" -@
+          )
+          unzip -l artifacts/docs/geoblazor-docs.zip | tail -3
+          # The long-form class docs live beside the sources, one Markdown file per type, and join the same
+          # archive under longform/. They are not DefaultDocumentation pages, so they stay out of the top
+          # level: the loader reads only top-level files today, and a subfolder leaves it untouched.
+          longform=src/dymaptic.GeoBlazor/LongForm
+
+          if [ -d "$longform" ]; then
+            longform_count=$(find "$longform" -type f -name '*.md' | wc -l)
+            echo "Packaging $longform_count long-form pages"
+            rm -rf artifacts/docs/longform
+            mkdir -p artifacts/docs/longform
+            cp "$longform"/*.md artifacts/docs/longform/
+            ( cd artifacts/docs && zip -q "$GITHUB_WORKSPACE/artifacts/docs/geoblazor-docs.zip" longform/*.md )
+            unzip -l artifacts/docs/geoblazor-docs.zip | grep -c 'longform/' || true
+          fi
+
+
+      - name: Upload docs artifact
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: geoblazor-docs
+          path: ./artifacts/docs/geoblazor-docs.zip
+          retention-days: 90
+
+  github-release:
+    needs: [ release-gate, package, templates, docs ]
+    runs-on: ubuntu-latest
+    # contents: write creates the release; pull-requests: read lets the release-notes step read the release PR
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Download package
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: nuget-package
+          path: artifacts/packages
+
+      - name: Download docs
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: geoblazor-docs
+          path: artifacts/docs
+
+      - name: Download templates package
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: nuget-templates-package
+          path: artifacts/templates-packages
+
+      - name: Download source maps
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: geoblazor-sourcemaps
+          path: artifacts/sourcemaps
+
+      # Copies the release PR's description to an environment variable. It reads the PR this push merged,
+      # not the most recently closed PR, which could be any unrelated one. The delimiter is random so that
+      # no line of the description can end the value early.
+      - name: Copy PR Release Notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ needs.release-gate.outputs.pr-number }}
+        run: |
+          set -euo pipefail
+          body=""
+          if [ -n "$PR_NUMBER" ]; then
+            body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '.body // ""')
+          fi
+          delimiter="EOF_$(openssl rand -hex 16)"
+          {
+            echo "PR_DESCRIPTION<<$delimiter"
+            echo "$body"
+            echo "$delimiter"
+          } >> "$GITHUB_ENV"
+
+      # Creates a GitHub Release based on the Version and the PR description, with the packages and
+      # the documentation GeoBlazor.com builds from. The action creates the tag and the release and then
+      # uploads the assets, so a failed upload leaves a release without that asset rather than no release;
+      # the two NuGet pushes wait for this job, so a release missing a package stops them.
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          body: ${{env.PR_DESCRIPTION}}
+          tag_name: "v${{ needs.package.outputs.version }}"
+          generate_release_notes: true
+          prerelease: false
+          files: |
+            ./artifacts/packages/dymaptic.GeoBlazor.*.nupkg
+            ./artifacts/templates-packages/dymaptic.GeoBlazor.Templates.*.nupkg
+            ./artifacts/docs/geoblazor-docs.zip
+
+      # The sourcemaps zip comes from the same Release package build, so its sourceMappingURL comments name the
+      # version being released. This uses the workflow's existing GITHUB_TOKEN; no new secret is needed.
+      - name: Attach source maps to release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="artifacts/sourcemaps/dymaptic.GeoBlazor.${VERSION}.sourcemaps.zip"
+          if [ ! -f "$zip" ]; then
+            echo "::error::$zip was not produced by the package build. Publishing without it would leave the release's JavaScript source maps unresolvable."
+            exit 1
+          fi
+          gh release upload "v${VERSION}" "$zip" --repo "${{ github.repository }}" --clobber
+
+  # This step will publish the NuGet package to NuGet.org
   nuget-push:
+    needs: [ package, github-release ]
     runs-on: ubuntu-latest
-    needs: build
     steps:
-    - name: Download Core artifact from build job
-      uses: actions/download-artifact@v4.1.8
-      with:
-        name: .core-nuget
-    - name: Download Pro artifact from build job
-      uses: actions/download-artifact@v4.1.8
-      with:
-        name: .pro-nuget
-    - name: Publish Core to Nuget
-      run: dotnet nuget push ./dymaptic.GeoBlazor.Core.*.nupkg --api-key ${{secrets.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
-      # Pro depends on the matching Core version, so it is published after Core
-    - name: Publish Pro to Nuget
-      run: dotnet nuget push ./dymaptic.GeoBlazor.Pro.*.nupkg --api-key ${{secrets.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
+      - name: Download package
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: nuget-package
+      - name: Publish to Nuget
+        run: dotnet nuget push ./dymaptic.GeoBlazor.*.nupkg --api-key ${{secrets.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  # The templates package publishes after the library package, not beside it in parallel: every template
+  # the package carries names the library version as its package reference, so publishing the templates
+  # while the library push failed would hand consumers a template whose first restore fails. Both pushes
+  # sit behind the release, so a run that cannot tag never publishes either package. Each push runs on its
+  # own runner and downloads only its own artifact, so the library push's dymaptic.GeoBlazor.*.nupkg glob
+  # can never reach the templates package even though it matches its name. --skip-duplicate keeps a re-run
+  # from failing on a version that already published, exactly as the library push does.
+  nuget-push-templates:
+    needs: [ nuget-push ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download templates package
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: nuget-templates-package
+      - name: Publish templates to Nuget
+        run: dotnet nuget push ./dymaptic.GeoBlazor.Templates.*.nupkg --api-key ${{secrets.NUGET_API_KEY}} --source https://api.nuget.org/v3/index.json --skip-duplicate
+
+  # Tells GeoBlazor.com to regenerate its API reference from the release above. That repository's
+  # .github/workflows/build-docs.yml triggers on a repository_dispatch of type geoblazor-release and
+  # reads client_payload.tag as the release tag; it then downloads the asset its own
+  # appsettings.DocsGenerator.json names as DocsArtifactName, which is geoblazor-docs.zip.
+  #
+  # The dispatch needs a token that can write to the other repository, and the default GITHUB_TOKEN
+  # cannot: a token issued for this repository cannot post to dymaptic/GeoBlazor.com. The maintainer
+  # must create GEOBLAZOR_COM_DISPATCH_TOKEN, a personal access token scoped to dymaptic/GeoBlazor.com
+  # with Contents: read and write (fine-grained), or the classic `repo` scope, and store it as a
+  # secret on this repository. Nothing else in this workflow uses it.
+  docs-notify:
+    needs: [ package, github-release ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch geoblazor-release to GeoBlazor.com
+        env:
+          DISPATCH_TOKEN: ${{ secrets.GEOBLAZOR_COM_DISPATCH_TOKEN }}
+          TAG: v${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISPATCH_TOKEN" ]; then
+            echo "::error::GEOBLAZOR_COM_DISPATCH_TOKEN is not set. Create it as described above; GeoBlazor.com cannot rebuild its docs until it exists."
+            exit 1
+          fi
+
+          # --retry covers a transient API or network fault; a dispatch that never arrives would leave
+          # the docs site on the previous release with nothing in this run pointing at it.
+          jq -n --arg tag "$TAG" '{event_type: "geoblazor-release", client_payload: {tag: $tag}}' | \
+            curl --silent --show-error --fail-with-body --retry 3 --retry-all-errors \
+              --request POST \
+              --header "Accept: application/vnd.github+json" \
+              --header "Authorization: Bearer $DISPATCH_TOKEN" \
+              --header "X-GitHub-Api-Version: 2022-11-28" \
+              --data @- \
+              "https://api.github.com/repos/dymaptic/GeoBlazor.com/dispatches"
+          echo "Dispatched geoblazor-release for $TAG to dymaptic/GeoBlazor.com"

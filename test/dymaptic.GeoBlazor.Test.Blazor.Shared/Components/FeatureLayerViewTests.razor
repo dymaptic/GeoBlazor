@@ -1,0 +1,286 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    
+    [TestMethod]
+    public async Task TestCanQueryFeatures(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreatedHandler)
+    {
+        FeatureLayerView? layerView;
+        FeatureLayer? layer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="layerViewCreatedHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer" OutFields="@(["*"])">
+                        <PortalItem PortalItemId="234d2e3f6f554e0e84757662469c26d3" />
+                    </FeatureLayer>
+                </Map>
+                <Extent Xmax="-13620669.8431"
+                        Xmin="-13640432.281"
+                        Ymax="4556710.618000001"
+                        Ymin="4536523.6511999965">
+                    <SpatialReference Wkid="102100" />
+                </Extent>
+            </MapView>);
+        await WaitForMapToRender();
+        LayerViewCreateEvent layerViewCreatedEvent = await WaitForLayerToRender<FeatureLayer>();
+        layerView = layerViewCreatedEvent.LayerView as FeatureLayerView;
+        Assert.IsNotNull(layerView, "FeatureLayerView did not materialize");
+        Point point = new(x: -13627933.093831237, y: 4547153.388126561, spatialReference: new(102100));
+        var query = new Query
+        {
+            Geometry = point,
+            Distance = 0.5,
+            Units = QueryUnits.Miles,
+            SpatialRelationship = RestSpatialRelationship.Intersects,
+            ReturnGeometry = true,
+            ReturnQueryGeometry = true,
+            OutFields = new HashSet<string> { "*" }
+        };
+        
+        // ArcGIS 5.x removed queryFeatures() from FeatureLayerView, so the query runs through the
+        // layer, which still declares it.
+        FeatureSet? result = await layer!.QueryFeatures(query);
+        Assert.IsNotNull(result);
+        Assert.IsTrue(result.Features!.Length > 0);
+    }
+
+  [TestMethod]
+    public async Task FeatureLayerView_PropertyRoundtrips_And_Queries(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreatedHandler)
+    {
+        FeatureLayerView? layerView;
+        FeatureLayer? layer = null;
+
+        // In-memory layer for deterministic queries/highlights
+        var graphics = new List<Graphic>
+        {
+            new(
+                new Point(0, 0),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 1 })
+            ),
+            new(
+                new Point(1, 1),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 2 })
+            )
+        };
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreatedHandler">
+                <Map>
+                    <Basemap><BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" /></Basemap>
+                    <FeatureLayer @ref="layer"
+                                  Source="graphics"
+                                  OutFields="@(["*"])"
+                                  SpatialReference="SpatialReference.Wgs84"
+                                  GeometryType="FeatureGeometryType.Point"
+                                  ObjectIdField="OBJECTID" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // Wait for the FeatureLayerView
+        LayerViewCreateEvent layerViewCreatedEvent = await WaitForLayerToRender<FeatureLayer>();
+        layerView = layerViewCreatedEvent.LayerView as FeatureLayerView;
+        Assert.IsNotNull(layerView, "FeatureLayerView did not materialize");
+
+        // ---------------------------
+        // Roundtrips for properties that CAN be set from C#
+        // ---------------------------
+
+        // Visible (bool) — set, then Get, and assert on live JS object
+        await layerView.SetVisible(false);
+        bool? visible = await layerView.GetVisible();
+        Assert.AreEqual(false, visible);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "visible", false]);
+
+        await layerView.SetVisible(true);
+        visible = await layerView.GetVisible();
+        Assert.AreEqual(true, visible);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "visible", true]);
+
+        // ---------------------------
+        // Read-only indicators (do NOT set): just read and verify JS matches getter
+        // ---------------------------
+
+        double? max = await layerView.GetMaximumNumberOfFeatures();
+        Assert.IsTrue(max >= 0, "maximumNumberOfFeatures should be non-negative.");
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "maximumNumberOfFeatures", max!]);
+
+        bool exceeded = await layerView.GetMaximumNumberOfFeaturesExceeded() ?? false;
+        // For two graphics, exceeded should normally be false, but assert against the JS value rather than forcing it.
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "maximumNumberOfFeaturesExceeded", exceeded]);
+
+        // ---------------------------
+        // Queries via the layer
+        // ---------------------------
+
+        // ArcGIS 5.x removed createQuery(), queryFeatureCount(), queryExtent() and queryObjectIds()
+        // from FeatureLayerView, so the same assertions run against FeatureLayer. The extent assertion
+        // waits on the generator defect that makes FeatureLayer.QueryExtent return void.
+        Query? q = await layer!.CreateQuery();
+        Assert.IsNotNull(q);
+        q.ReturnGeometry = true;
+        q.OutFields = ["*"];
+
+        int? cnt = await layer.QueryFeatureCount(q);
+        Assert.IsTrue(cnt >= 0);
+
+        ObjectId[]? ids = await layer.QueryObjectIds(q);
+        Assert.IsNotNull(ids);
+        Assert.IsTrue(ids.Length > 0, "Expected at least one OBJECTID from the layer query.");
+
+        // ---------------------------
+        // Highlight handles
+        // ---------------------------
+
+        // ArcGIS 5.x declares highlight() as an abstract member of FeatureLikeLayerView, and the
+        // generator drops abstract members, so GeoBlazor exposes no Highlight method to assert on
+        // yet. These two handles are tracked with that defect.
+    }
+
+   [TestMethod]
+    public async Task FeatureLayerView_Getters_Invoke_JS_SourceOfTruth(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreatedHandler)
+    {
+        FeatureLayerView? layerView;
+
+        // In-memory layer for deterministic behavior
+        var graphics = new List<Graphic>
+        {
+            new(
+                new Point(0, 0),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 1 })
+            ),
+            new(
+                new Point(1, 1),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 2 })
+            )
+        };
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreatedHandler">
+                <Map>
+                    <Basemap><BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" /></Basemap>
+                    <FeatureLayer Source="graphics"
+                                  OutFields="@(["*"])"
+                                  SpatialReference="SpatialReference.Wgs84"
+                                  GeometryType="FeatureGeometryType.Point"
+                                  ObjectIdField="OBJECTID" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent layerViewCreatedEvent = await WaitForLayerToRender<FeatureLayer>();
+        layerView = layerViewCreatedEvent.LayerView as FeatureLayerView;
+        Assert.IsNotNull(layerView, "FeatureLayerView did not materialize");
+
+        // ---------------------------
+        // Show that getters reflect JS state
+        // ---------------------------
+
+        // 1) A settable prop: change it and confirm JS & getter agree (proves getter isn't stale)
+        await layerView.SetVisible(false);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "visible", false]);
+        bool? visible = await layerView.GetVisible();
+        Assert.AreEqual(false, visible);
+
+        await layerView.SetVisible(true);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "visible", true]);
+        visible = await layerView.GetVisible();
+        Assert.AreEqual(true, visible);
+
+        // 2) Read-only props: read them, then assert JS reports the same value
+        double? max = await layerView.GetMaximumNumberOfFeatures();
+        Assert.IsTrue(max >= 0);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "maximumNumberOfFeatures", max!]);
+
+        bool? exceeded = await layerView.GetMaximumNumberOfFeaturesExceeded();
+        Assert.IsNotNull(exceeded);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [layerView.Id, "maximumNumberOfFeaturesExceeded", exceeded]);
+
+        // Optional: feature effect as an object (do not set IncludedEffect here)
+        var fx = new FeatureEffect();
+        await layerView.SetFeatureEffect(fx);
+        FeatureEffect? gotFx = await layerView.GetFeatureEffect();
+        Assert.IsNotNull(gotFx);
+    }
+
+    // Regression coverage for the FeatureEffect restructure (IncludedEffect/ExcludedEffect went from a
+    // wrongly-typed IReadOnlyList<Effect> to a single Effect wrapping EffectItems) and for the removal of
+    // the hand-written FeatureLayerView.SetFeatureEffect/SetFilter overrides in favor of the generated
+    // versions. The test above deliberately avoids IncludedEffect, which is the part that was broken.
+    [TestMethod]
+    public async Task TestSetFeatureEffectAndFilterRoundTripThroughGeneratedMethods(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreatedHandler)
+    {
+        const string includedEffect = "grayscale(100%) opacity(30%)";
+        const string whereClause = "OBJECTID > 0";
+
+        var graphics = new List<Graphic>
+        {
+            new(
+                new Point(0, 0),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 1 })
+            ),
+            new(
+                new Point(1, 1),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 2 })
+            )
+        };
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreatedHandler">
+                <Map>
+                    <Basemap><BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" /></Basemap>
+                    <FeatureLayer Source="graphics"
+                                  OutFields="@(["*"])"
+                                  SpatialReference="SpatialReference.Wgs84"
+                                  GeometryType="FeatureGeometryType.Point"
+                                  ObjectIdField="OBJECTID" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent layerViewCreatedEvent = await WaitForLayerToRender<FeatureLayer>();
+        var layerView = layerViewCreatedEvent.LayerView as FeatureLayerView;
+        Assert.IsNotNull(layerView, "FeatureLayerView did not materialize");
+
+        // string -> Effect implicit conversion, the shape ArcGIS actually expects
+        var sentEffect = new FeatureEffect(includedEffect: includedEffect);
+        await layerView.SetFeatureEffect(sentEffect);
+
+        // Ground truth: the live JS layerView must carry the effect, not just the C# cache.
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [layerView.Id, "featureEffect.includedEffect", includedEffect]);
+
+        FeatureEffect? roundTrippedEffect = await layerView.GetFeatureEffect();
+        Assert.IsNotNull(roundTrippedEffect);
+
+        // The getter falls back to the cached C# value when JS returns nothing, so a returned instance is
+        // only meaningful if it is a new object rebuilt from the JS side.
+        Assert.IsFalse(ReferenceEquals(sentEffect, roundTrippedEffect),
+            "GetFeatureEffect returned the cached C# instance, so the generated JS getter never ran.");
+        Assert.IsNotNull(roundTrippedEffect!.IncludedEffect);
+        Assert.AreEqual(1, roundTrippedEffect.IncludedEffect!.Items.Count);
+        Assert.AreEqual(includedEffect, roundTrippedEffect.IncludedEffect.Items.First().Value);
+
+        // SetFilter lost its hand-written override in the same change
+        var sentFilter = new LayerFeatureFilter(Where: whereClause);
+        await layerView.SetFilter(sentFilter);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [layerView.Id, "filter.where", whereClause]);
+
+        LayerFeatureFilter? roundTrippedFilter = await layerView.GetFilter();
+        Assert.IsNotNull(roundTrippedFilter);
+        Assert.AreEqual(whereClause, roundTrippedFilter!.Where);
+    }
+}

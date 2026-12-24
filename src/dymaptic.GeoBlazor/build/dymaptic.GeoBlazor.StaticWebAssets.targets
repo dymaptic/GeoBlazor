@@ -1,0 +1,153 @@
+<Project>
+  <!--
+    GeoBlazor ships its ESBuild output as thousands of ES modules under wwwroot/js: a few dozen unhashed
+    entry modules that C# imports by name, plus content-hashed chunks that those modules import
+    relatively (see esBuild.js).
+
+    Two static web asset endpoint defaults are wrong for that shape, and neither has a supported property:
+
+    1. Every static web asset endpoint carries an `integrity` property, and every fingerprinted one also
+       carries a `label`. `ResourceCollectionResolver` turns any endpoint with either property into a
+       `ResourceAsset`, and `ImportMapDefinition.FromResourceCollection` copies all of them into the
+       `<ImportMap />` the app renders. With GeoBlazor referenced, that is a ~1.9 MB inline script in every
+       page's markup, carrying SRI entries for modules nothing ever resolves through the import map: C#
+       imports modules by relative path (`./_content/dymaptic.GeoBlazor/js/geoBlazor.js?v=`) and esbuild
+       bundles the rest, so the map buys nothing here. Dropping those two properties makes the endpoints
+       plain resources that the import map skips, while leaving the endpoints themselves in place, so
+       MapStaticAssets still serves them brotli- and gzip-compressed with ETag and range support.
+
+    2. `DefineStaticWebAssetEndpoints` gives every endpoint without a fingerprint token in its name
+       `Cache-Control: no-cache`. All but a few dozen of the files esbuild writes are already
+       content-hashed, as `gb_chunk_<HASH>.js` or `gb_<name>_<HASH>.js` (`chunkNames:
+       'gb_[name]_[hash]'` in esBuild.js), so a returning visitor revalidates the whole module graph
+       on every visit. `StaticWebAssetContentTypeMapping` cannot fix this for those files alone: it
+       matches on file name, and its built-in `*.js` mapping wins over a more specific pattern.
+       Replacing the header on just the hashed endpoints does work; the unhashed entry modules keep
+       `no-cache`, because their URL only changes through the `?v=` query that JsModuleManager
+       appends. The `gb_` prefix is part of the chunk pattern on purpose: esbuild writes every chunk
+       under it (`chunkNames: 'gb_[name]_[hash]'`), so an entry module can never be mistaken for a
+       content-hashed chunk by carrying an eight-character suffix in its own name.
+
+    `UpdateStaticWebAssetEndpoints` is the SDK's own endpoint-patching task; its header documents the
+    `Remove`/`Replace` output-and-replace item-group pattern used below.
+
+    The same steps appear twice, once per manifest. MSBuild runs a target at most once per project, and
+    both passes run in the same invocation: a target hooked to both manifest targets would do the build
+    pass and then silently skip the publish pass, which is where brotli endpoints are created.
+  -->
+  <PropertyGroup>
+    <!-- Routes are relative to the producing project: `js/...` in the library, `_content/<PackageId>/js/...`
+         in a consumer that re-bases them.
+
+         These two forms are chosen from $(PackageId) rather than folded into one pattern with an optional
+         prefix. This file is imported into the referencing project as well (from the package's build/, from
+         buildTransitive/, and from the Samples Directory.Build.props), and in a `Microsoft.NET.Sdk.Web`
+         project the app's own wwwroot is routed as `js/...` too. An optional prefix would therefore strip
+         `integrity` and `label` from the hosting app's own scripts, dropping them from its <ImportMap />,
+         and would serve any app file named `something_XXXXXXXX.js` immutable for a year. -->
+    <_GeoBlazorOwnAssets Condition="'$(PackageId)' == 'dymaptic.GeoBlazor'">true</_GeoBlazorOwnAssets>
+    <_GeoBlazorModuleEndpointPattern Condition="'$(_GeoBlazorOwnAssets)' == 'true'">^js/[^/]*\.js(?:\.br|\.gz)?$</_GeoBlazorModuleEndpointPattern>
+    <_GeoBlazorModuleEndpointPattern Condition="'$(_GeoBlazorOwnAssets)' != 'true'">^_content/dymaptic\.GeoBlazor/js/[^/]*\.js(?:\.br|\.gz)?$</_GeoBlazorModuleEndpointPattern>
+    <_GeoBlazorChunkEndpointPattern Condition="'$(_GeoBlazorOwnAssets)' == 'true'">^js/gb_[^/]*_[A-Z0-9]{8}\.js(?:\.br|\.gz)?$</_GeoBlazorChunkEndpointPattern>
+    <_GeoBlazorChunkEndpointPattern Condition="'$(_GeoBlazorOwnAssets)' != 'true'">^_content/dymaptic\.GeoBlazor/js/gb_[^/]*_[A-Z0-9]{8}\.js(?:\.br|\.gz)?$</_GeoBlazorChunkEndpointPattern>
+    <_GeoBlazorImmutableCacheControl>public, max-age=31536000, immutable</_GeoBlazorImmutableCacheControl>
+  </PropertyGroup>
+
+  <!-- The build manifest: what a `dotnet build` serves, and what the package ships to consumers. -->
+  <Target Name="_GeoBlazorFixBuildModuleEndpoints"
+          BeforeTargets="GenerateStaticWebAssetsManifest">
+    <ItemGroup>
+      <_GeoBlazorBuildModuleEndpoint Include="@(StaticWebAssetEndpoint)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_GeoBlazorModuleEndpointPattern)'))" />
+      <_GeoBlazorBuildDropIntegrity Include="RemoveAll"
+          UpdateTarget="Property"
+          Name="integrity" />
+      <_GeoBlazorBuildDropLabel Include="RemoveAll"
+          UpdateTarget="Property"
+          Name="label" />
+    </ItemGroup>
+
+    <UpdateStaticWebAssetEndpoints Condition="'@(_GeoBlazorBuildModuleEndpoint)' != ''"
+        EndpointsToUpdate="@(_GeoBlazorBuildModuleEndpoint)"
+        AllEndpoints="@(StaticWebAssetEndpoint)"
+        Operations="@(_GeoBlazorBuildDropIntegrity);@(_GeoBlazorBuildDropLabel)">
+      <Output TaskParameter="UpdatedEndpoints" ItemName="_GeoBlazorBuildTrimmedEndpoints" />
+    </UpdateStaticWebAssetEndpoints>
+
+    <!-- Remove the *updated* identities, not the inputs: UpdateStaticWebAssetEndpoints drops endpoints whose
+         operations all turned out to be no-ops, and those must survive untouched. -->
+    <ItemGroup>
+      <StaticWebAssetEndpoint Remove="@(_GeoBlazorBuildTrimmedEndpoints)" />
+      <StaticWebAssetEndpoint Include="@(_GeoBlazorBuildTrimmedEndpoints)" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <_GeoBlazorBuildChunkEndpoint Include="@(StaticWebAssetEndpoint)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_GeoBlazorChunkEndpointPattern)'))" />
+      <_GeoBlazorBuildImmutableHeader Include="Replace"
+          UpdateTarget="Header"
+          Name="Cache-Control"
+          NewValue="$(_GeoBlazorImmutableCacheControl)" />
+    </ItemGroup>
+
+    <UpdateStaticWebAssetEndpoints Condition="'@(_GeoBlazorBuildChunkEndpoint)' != ''"
+        EndpointsToUpdate="@(_GeoBlazorBuildChunkEndpoint)"
+        AllEndpoints="@(StaticWebAssetEndpoint)"
+        Operations="@(_GeoBlazorBuildImmutableHeader)">
+      <Output TaskParameter="UpdatedEndpoints" ItemName="_GeoBlazorBuildCachedEndpoints" />
+    </UpdateStaticWebAssetEndpoints>
+
+    <ItemGroup>
+      <StaticWebAssetEndpoint Remove="@(_GeoBlazorBuildCachedEndpoints)" />
+      <StaticWebAssetEndpoint Include="@(_GeoBlazorBuildCachedEndpoints)" />
+    </ItemGroup>
+  </Target>
+
+  <!-- The publish manifest: what MapStaticAssets registers in production, brotli endpoints included. -->
+  <Target Name="_GeoBlazorFixPublishModuleEndpoints"
+          BeforeTargets="GenerateStaticWebAssetsPublishManifest">
+    <ItemGroup>
+      <_GeoBlazorPublishModuleEndpoint Include="@(StaticWebAssetEndpoint)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_GeoBlazorModuleEndpointPattern)'))" />
+      <_GeoBlazorPublishDropIntegrity Include="RemoveAll"
+          UpdateTarget="Property"
+          Name="integrity" />
+      <_GeoBlazorPublishDropLabel Include="RemoveAll"
+          UpdateTarget="Property"
+          Name="label" />
+    </ItemGroup>
+
+    <UpdateStaticWebAssetEndpoints Condition="'@(_GeoBlazorPublishModuleEndpoint)' != ''"
+        EndpointsToUpdate="@(_GeoBlazorPublishModuleEndpoint)"
+        AllEndpoints="@(StaticWebAssetEndpoint)"
+        Operations="@(_GeoBlazorPublishDropIntegrity);@(_GeoBlazorPublishDropLabel)">
+      <Output TaskParameter="UpdatedEndpoints" ItemName="_GeoBlazorPublishTrimmedEndpoints" />
+    </UpdateStaticWebAssetEndpoints>
+
+    <ItemGroup>
+      <StaticWebAssetEndpoint Remove="@(_GeoBlazorPublishTrimmedEndpoints)" />
+      <StaticWebAssetEndpoint Include="@(_GeoBlazorPublishTrimmedEndpoints)" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <_GeoBlazorPublishChunkEndpoint Include="@(StaticWebAssetEndpoint)"
+          Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(Identity)', '$(_GeoBlazorChunkEndpointPattern)'))" />
+      <_GeoBlazorPublishImmutableHeader Include="Replace"
+          UpdateTarget="Header"
+          Name="Cache-Control"
+          NewValue="$(_GeoBlazorImmutableCacheControl)" />
+    </ItemGroup>
+
+    <UpdateStaticWebAssetEndpoints Condition="'@(_GeoBlazorPublishChunkEndpoint)' != ''"
+        EndpointsToUpdate="@(_GeoBlazorPublishChunkEndpoint)"
+        AllEndpoints="@(StaticWebAssetEndpoint)"
+        Operations="@(_GeoBlazorPublishImmutableHeader)">
+      <Output TaskParameter="UpdatedEndpoints" ItemName="_GeoBlazorPublishCachedEndpoints" />
+    </UpdateStaticWebAssetEndpoints>
+
+    <ItemGroup>
+      <StaticWebAssetEndpoint Remove="@(_GeoBlazorPublishCachedEndpoints)" />
+      <StaticWebAssetEndpoint Include="@(_GeoBlazorPublishCachedEndpoints)" />
+    </ItemGroup>
+  </Target>
+</Project>

@@ -37,7 +37,7 @@ for (int i = 0; i < args.Length; i++)
 if (help)
 {
     Console.WriteLine("ESBuild Clear Locks Script");
-    Console.WriteLine("Removes ESBuild lock files for both Core and Pro projects.");
+    Console.WriteLine("Removes ESBuild lock files for the library project.");
     Console.WriteLine();
     Console.WriteLine("Usage: dotnet ESBuildClearLocks.cs");
     Console.WriteLine();
@@ -49,11 +49,10 @@ if (help)
 
 string scriptDir = PathFinder.GetScriptsDirectory();
 
-// Define lock file paths relative to script location (build-scripts folder)
+// Define the lock file path relative to the script location (build-scripts folder)
 string[] lockFiles =
 [
-    Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "src", "dymaptic.GeoBlazor.Core", "esBuild.lock")),
-    Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "pro", "src", "dymaptic.GeoBlazor.Pro", "esBuild.lock"))
+    Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "src", "dymaptic.GeoBlazor", "esBuild.lock"))
 ];
 
 int deletedCount = 0;

@@ -1,0 +1,144 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanSetPrintWidgetFormat(Action renderHandler)
+    {
+        PrintWidget? printWidget = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PrintWidget @ref="printWidget" AllowedFormats="@([PrintFormat.Jpg, PrintFormat.Png32])" />
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        await AssertJavaScript("waitForWidgetToLoad", args: "esri.widgets.Print");
+        await AssertJavaScript("printWidgetAsserts.assertAllowedFormats", 
+            args: [printWidget!.Id, new[] {"jpg", "png32"}]);
+    }
+    
+    [TestMethod]
+    public async Task TestCanSetPrintWidgetLayout(Action renderHandler)
+    {
+        PrintWidget? printWidget = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PrintWidget @ref="printWidget" AllowedLayouts="@([PrintLayout.A3Landscape, PrintLayout.A4Landscape, PrintLayout.A3Portrait])" />
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        await AssertJavaScript("waitForWidgetToLoad", args: "esri.widgets.Print");
+        await AssertJavaScript("printWidgetAsserts.assertAllowedLayouts", 
+            args: [printWidget!.Id, new[] {"a3-landscape", "a4-landscape", "a3-portrait"}]);
+    }
+    
+    [TestMethod]
+    public async Task TestPrintOnSubmitAndCompleteEvents(Action renderHandler)
+    {
+        // Both events carry Core's PrintViewModel event records, each holding the output FileLink directly.
+        // The submit payload used to bind to FeatureFormSubmitEvent, whose members are Invalid/Valid/Values;
+        // none of them matched the ArcGIS detail's `link`, so OnSubmit fired with every member null and the
+        // print output link was unrecoverable.
+        PrintViewModelSubmitEvent? submitResults = null;
+        PrintViewModelCompleteEvent? completeResults = null;
+        void OnSubmit(PrintViewModelSubmitEvent submitEvent)
+        {
+            submitResults = submitEvent;
+        }
+        void OnPrintComplete(PrintViewModelCompleteEvent completeEvent)
+        {
+            completeResults = completeEvent;
+        }
+        // A print-out needs a view with content, but not a remote web map: a portal item drags its own layers
+        // into both the page load and the export, and both costs land inside the automation's two-minute
+        // per-test budget. A basemap renders the same single page and keeps this test about the events.
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PrintWidget PrintServiceUrl="@PrintServiceURL" OnSubmit="OnSubmit" OnComplete="OnPrintComplete" />
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        await AssertJavaScript("waitForWidgetToLoad", args: "esri.widgets.Print");
+        await AssertJavaScript("printWidgetAsserts.clickOnExportButton");
+
+        // Esri's hosted task answers this export in about two seconds; this only has to be wide enough
+        // that a genuine miss fails here, with a message, instead of running out the automation's
+        // two-minute per-test budget and being cancelled mid-wait.
+        int tries = 150;
+        while (completeResults is null && tries-- > 0)
+        {
+            await Task.Delay(200);
+        }
+        
+        // The submit event fires when the export request begins, so Esri populates FileLink.Url only
+        // once the export finishes. Assert the submit result carries a link here; the arcgisoutput
+        // path is asserted on the complete event below.
+        Assert.IsNotNull(submitResults?.Link, "OnSubmit did not fire, or its payload carried no FileLink.");
+        Assert.IsNotNull(completeResults?.Link,
+            "OnComplete did not fire within 30s of clicking Export, or its payload carried no FileLink.");
+        // the output host depends on the print service that resolved, so only assert the arcgisoutput path
+        Assert.IsTrue(completeResults!.Link.Url!.Contains("arcgisoutput"));
+    }
+    
+    [TestMethod]
+    public async Task TestCanSetPrintTemplateOptions(Action renderHandler)
+    {
+        MapView? view = null;
+        PrintWidget? printWidget = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PrintWidget @ref="printWidget" />
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        await AssertJavaScript("waitForWidgetToLoad", args: "esri.widgets.Print");
+        TemplateOptions opt = new()
+        {
+            Copyright = "xxx xxx",
+            Dpi = 600,
+            ScaleEnabled = true,
+            Scale = await view!.GetScale(),
+            FileName = "export"
+        };
+        await printWidget!.SetTemplateOptions(opt);
+        await AssertJavaScript("printWidgetAsserts.assertTemplateOptions", args: printWidget.Id);
+#pragma warning disable BL0005 // disable warning to clear the template options and force load from ArcGIS
+        printWidget.TemplateOptions = null;
+#pragma warning restore BL0005
+        TemplateOptions? loadOptions = await printWidget.GetTemplateOptions();
+        Assert.IsNotNull(loadOptions);
+        Assert.AreEqual(opt.Copyright, loadOptions.Copyright);
+        Assert.AreEqual(opt.Dpi, loadOptions.Dpi);
+        Assert.IsTrue(loadOptions.ScaleEnabled);
+        Assert.AreEqual(opt.Scale, loadOptions.Scale);
+        Assert.AreEqual(opt.FileName, loadOptions.FileName);
+    }
+
+    // The test portal (https://arcgis.dymaptic.com/portal) resolves printing to an on-premises Export Web
+    // Map task that needs 19-34 s per export (measured 2026-11-13: a 33.6 s export from the browser, and
+    // 19.5-33.6 s from curl for a basemap-only page). Esri's hosted task answers the identical request in
+    // 1.8-1.9 s. Pinning the service keeps this test's print inside the automation's two-minute per-test
+    // budget, which the slow on-premises export blew past while the test was still waiting for OnComplete.
+    private const string PrintServiceURL =
+        "https://utility.arcgisonline.com/arcgis/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task";
+}

@@ -6,8 +6,6 @@
 // Usage: dotnet esBuild.cs [options]
 //   -c, --configuration <Debug|Release>  Build configuration (default: Debug)
 //   -f, --force                          Force rebuild, ignoring lock files and record
-//   -p, --pro                            Run the GeoBlazor Pro ESBuild process
-//   -pc, --prooncorechange               Run the GeoBlazor Pro ESBuild process if pro OR core files have changed
 //   -ninst, --noinstall                  Skip npm install step
 //   -nl, --nolint                        Skip ESLint step
 //   -v, --verbose                        Enable verbose logging
@@ -27,8 +25,6 @@ string scriptDir = PathFinder.GetScriptsDirectory();
 string configuration = Environment.GetEnvironmentVariable("Configuration") ?? "Debug";
 bool force = false;
 bool help = false;
-bool pro = false;
-bool proOnCoreChange = false;
 bool verbose = false;
 bool lint = true;
 bool install = true;
@@ -49,16 +45,6 @@ for (int i = 0; i < args.Length; i++)
         case "-f":
         case "--force":
             force = true;
-            break;
-        case "-p":
-        case "-pro":
-        case "--pro":
-            pro = true;
-            break;
-        case "-pc":
-        case "-pocore":
-        case "--prooncorechange":
-            proOnCoreChange = true;
             break;
         case "-h":
         case "--help":
@@ -101,8 +87,6 @@ if (help)
     Trace.WriteLine("  -f, --force                          Removes any lock files and forces the script to run");
     Trace.WriteLine("  -c, --configuration <string>         Build configuration (default is 'Debug')");
     Trace.WriteLine("                                       Valid values are 'Debug' and 'Release'");
-    Trace.WriteLine("  -p, --pro                            Run the GeoBlazor Pro ESBuild process");
-    Trace.WriteLine("  -pc, --prooncorechange               Run the GeoBlazor Pro ESBuild process if pro OR core files have changed");
     Trace.WriteLine("  -nl, --nolint                        Skip ESLint step");
     Trace.WriteLine("  -ninst, --noinstall                  Skip npm install step");
     Trace.WriteLine("  -v, --verbose                        Enable verbose logging");
@@ -114,32 +98,22 @@ if (help)
 
 if (verbose)
 {
-    Trace.WriteLine($"ESBUILD {(pro ? "PRO:" : "CORE:")} Launching...");
+    Trace.WriteLine("ESBUILD Launching...");
 }
 
 // Normalize configuration
 configuration = configuration.Equals("release", StringComparison.OrdinalIgnoreCase) ? "Release" : "Debug";
 
 // Scripts are in <repo root>/build-tools/build-scripts
-// Core source is at <repo root>/src/dymaptic.GeoBlazor.Core relative to build folder
-// Pro source is at <repo root>/pro/src/dymaptic.GeoBlazor.Pro relative to build folder
-string coreSourceDir = Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "src", "dymaptic.GeoBlazor.Core"));
-string proSourceDir = Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "pro", "src", "dymaptic.GeoBlazor.Pro"));
-string sourceDir = pro ? proSourceDir : coreSourceDir;
+// Library source is at <repo root>/src/dymaptic.GeoBlazor relative to build folder
+string sourceDir = Path.GetFullPath(Path.Combine(scriptDir, "..", "..", "src", "dymaptic.GeoBlazor"));
 
-string coreScriptsDir = Path.Combine(coreSourceDir, "Scripts");
-string proScriptsDir = Path.Combine(proSourceDir, "Scripts");
-string scriptsDir = pro ? proScriptsDir : coreScriptsDir;
-
-string coreOutputDir = Path.Combine(coreSourceDir, "wwwroot", "js");
-string proOutputDir = Path.Combine(proSourceDir, "wwwroot", "js");
-string outputDir = pro ? proOutputDir : coreOutputDir;
-
-string coreRecordFilePath = Path.GetFullPath(Path.Combine(coreSourceDir, "..", ".esbuild-record.json"));
-string proRecordFilePath = Path.GetFullPath(Path.Combine(proSourceDir, "..", ".esbuild-record.json"));
-string recordFilePath = pro ? proRecordFilePath : coreRecordFilePath;
+string scriptsDir = Path.Combine(sourceDir, "Scripts");
+string outputDir = Path.Combine(sourceDir, "wwwroot", "js");
+string recordFilePath = Path.GetFullPath(Path.Combine(sourceDir, "..", ".esbuild-record.json"));
 
 string currentBranch = GetCurrentGitBranch(sourceDir);
+string sourceMapBaseUrl = GetSourceMapBaseUrl(sourceDir);
 
 // Read the current record before the build — its timestamp becomes the "previous" after this build
 var preBuildRecord = GetLastBuildRecord(recordFilePath);
@@ -149,13 +123,8 @@ if (!force)
     bool needsBuild = CheckIfNeedsBuild(
         recordFilePath,
         currentBranch,
-        scriptsDir, outputDir, pro ? "PRO" : "CORE");
-
-    if (!needsBuild && pro && proOnCoreChange)
-    {
-        needsBuild = CheckIfNeedsBuild(coreRecordFilePath,
-            currentBranch, coreScriptsDir, coreOutputDir, "PRO");
-    }
+        sourceMapBaseUrl,
+        scriptsDir, outputDir, "CORE", configuration);
 
     if (!needsBuild)
     {
@@ -165,7 +134,7 @@ if (!force)
 
 if (!verbose)
 {
-    Trace.WriteLine($"ESBUILD {(pro ? "PRO:" : "CORE:")} Launching...");
+    Trace.WriteLine("ESBUILD Launching...");
 }
 
 try
@@ -174,12 +143,6 @@ try
     if (!Directory.Exists(outputDir))
     {
         Directory.CreateDirectory(outputDir);
-    }
-
-    if (pro)
-    {
-        // Copy core Scripts to Pro Scripts
-        CopyScriptsToPro(coreScriptsDir, proScriptsDir, verbose);
     }
 
     if (install)
@@ -191,7 +154,7 @@ try
 
     if (lint)
     {
-        Trace.WriteLine($"ESBUILD {(pro ? "PRO" : "CORE")}: Running ESLint...");
+        Trace.WriteLine("ESBUILD: Running ESLint...");
         await ProcessRunner.RunNpmCommand(sourceDir, "run lint");
         Trace.WriteLine("-----");
     }
@@ -213,23 +176,23 @@ try
     long cleanupCutoff = configuration == "Release"
         ? preBuildRecord.PreviousTimestamp
         : preBuildRecord.Timestamp;
-    CleanupOldChunks(outputDir, cleanupCutoff, pro ? "PRO" : "CORE", verbose);
+    CleanupOldChunks(outputDir, cleanupCutoff, verbose);
 
     // Update build record: current timestamp becomes "previous" for the next build
-    SaveBuildRecord(recordFilePath, currentBranch, preBuildRecord.Timestamp);
+    SaveBuildRecord(recordFilePath, currentBranch, preBuildRecord.Timestamp, configuration, sourceMapBaseUrl);
 
-    Trace.WriteLine($"ESBUILD {(pro ? "PRO" : "CORE")}: NPM Build Complete");
+    Trace.WriteLine("ESBUILD: NPM Build Complete");
 
     if (watch)
     {
-        await RunWatchLoop(pro, sourceDir, coreScriptsDir, proScriptsDir, scriptsDir, buildCommand, verbose);
+        await RunWatchLoop(sourceDir, scriptsDir, buildCommand, verbose);
     }
 
     return 0;
 }
 catch (Exception ex)
 {
-    Console.Error.WriteLine($"ESBUILD {(pro ? "PRO" : "CORE")}: An error occurred in esBuild.cs");
+    Console.Error.WriteLine("ESBUILD: An error occurred in esBuild.cs");
     Console.Error.WriteLine($"{ex.Message}{Environment.NewLine}{ex.StackTrace}");
     return 1;
 }
@@ -294,13 +257,53 @@ static BuildRecord GetLastBuildRecord(string recordFilePath)
         long timestamp = root.TryGetProperty("timestamp", out var ts) ? ts.GetInt64() : 0;
         long previousTimestamp = root.TryGetProperty("previousTimestamp", out var pts) ? pts.GetInt64() : 0;
         string branch = root.TryGetProperty("branch", out var br) ? br.GetString() ?? "unknown" : "unknown";
+        string recordedConfiguration = root.TryGetProperty("configuration", out var cfg)
+            ? cfg.GetString() ?? "unknown"
+            : "unknown";
+        string recordedSourceMapBaseUrl = root.TryGetProperty("sourceMapBaseUrl", out var mapUrl)
+            ? mapUrl.GetString() ?? "unknown"
+            : "unknown";
 
-        return new BuildRecord(timestamp, previousTimestamp, branch);
+        return new BuildRecord(timestamp, previousTimestamp, branch, recordedConfiguration, recordedSourceMapBaseUrl);
     }
     catch
     {
         return new BuildRecord();
     }
+}
+
+/// <summary>
+/// Gets the source-map base URL ESBuild will embed in Release output. Matches the resolution in esBuild.js:
+/// prefer GEOBLAZOR_SOURCE_MAP_BASE_URL, otherwise derive the hosted URL from GeoBlazorVersion in
+/// Directory.Build.props, always ending with a slash.
+/// </summary>
+/// <param name="sourceDirectory">The library project directory.</param>
+/// <returns>The effective source-map base URL.</returns>
+static string GetSourceMapBaseUrl(string sourceDirectory)
+{
+    string? configured = Environment.GetEnvironmentVariable("GEOBLAZOR_SOURCE_MAP_BASE_URL")?.Trim();
+    string baseUrl;
+
+    if (!string.IsNullOrEmpty(configured))
+    {
+        baseUrl = configured;
+    }
+    else
+    {
+        string propsPath = Path.GetFullPath(Path.Combine(sourceDirectory, "..", "..", "Directory.Build.props"));
+        string props = File.ReadAllText(propsPath);
+        Match match = Regex.Match(props, "<GeoBlazorVersion>([^<]+)</GeoBlazorVersion>");
+
+        if (!match.Success)
+        {
+            throw new InvalidOperationException(
+                "Could not read GeoBlazorVersion from Directory.Build.props for the source map URL.");
+        }
+
+        baseUrl = $"https://geoblazor.com/sourcemaps/{match.Groups[1].Value.Trim()}/";
+    }
+
+    return baseUrl.EndsWith('/') ? baseUrl : $"{baseUrl}/";
 }
 
 /// <summary>
@@ -313,21 +316,41 @@ static BuildRecord GetLastBuildRecord(string recordFilePath)
 /// </summary>
 /// <param name="recordFilePath">Path to the build record file.</param>
 /// <param name="currentBranch">The current Git branch name.</param>
+/// <param name="sourceMapBaseUrl">The effective source-map base URL for the current build.</param>
 /// <param name="scriptsDir">Path to the TypeScript source files.</param>
 /// <param name="outputDir">Path to the JavaScript output directory.</param>
+/// <param name="sourceProject">The source project name used in trace output.</param>
+/// <param name="requestedConfiguration">The requested Debug or Release configuration.</param>
 /// <returns>True if a build should be performed.</returns>
-static bool CheckIfNeedsBuild(string recordFilePath, string currentBranch, string scriptsDir, string outputDir,
-    string sourceProject)
+static bool CheckIfNeedsBuild(string recordFilePath, string currentBranch, string sourceMapBaseUrl,
+    string scriptsDir, string outputDir, string sourceProject, string requestedConfiguration)
 {
     BuildRecord lastBuild = GetLastBuildRecord(recordFilePath);
 
     bool outputPresent = Directory.Exists(outputDir) && Directory.GetFiles(outputDir).Length > 0;
+    bool configurationChanged = !string.Equals(lastBuild.Configuration, requestedConfiguration,
+        StringComparison.OrdinalIgnoreCase);
+    bool sourceMapBaseUrlChanged = !string.Equals(lastBuild.SourceMapBaseUrl, sourceMapBaseUrl,
+        StringComparison.Ordinal);
+
+    if (configurationChanged)
+    {
+        Trace.WriteLine($"ESBUILD {sourceProject}: Configuration changed from {lastBuild.Configuration} "
+            + $"to {requestedConfiguration}. Rebuilding.");
+    }
+
+    if (sourceMapBaseUrlChanged)
+    {
+        Trace.WriteLine($"ESBUILD {sourceProject}: Source map base URL changed from {lastBuild.SourceMapBaseUrl} "
+            + $"to {sourceMapBaseUrl}. Rebuilding.");
+    }
 
     // Just built — ESBuild can be triggered more than once per run (e.g. the library build
     // followed by a samples publish). Skip to avoid regenerating hashed chunks already cataloged.
     // Only when the output is still there: a clean step that emptied the output directory right
     // after a build must still trigger a rebuild.
-    if (outputPresent && lastBuild.Timestamp > DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds())
+    if (!configurationChanged && !sourceMapBaseUrlChanged && outputPresent
+        && lastBuild.Timestamp > DateTimeOffset.UtcNow.AddMinutes(-1).ToUnixTimeMilliseconds())
     {
         Trace.WriteLine($"ESBUILD {sourceProject}: Was built within the past 1 minute, will skip this build.");
         return false;
@@ -337,7 +360,7 @@ static bool CheckIfNeedsBuild(string recordFilePath, string currentBranch, strin
 
     // Scripts unchanged with output already present: rebuilding would only churn chunk hashes
     // and orphan cataloged static web assets. Skip regardless of any branch change.
-    if (!scriptsChanged && outputPresent)
+    if (!configurationChanged && !sourceMapBaseUrlChanged && !scriptsChanged && outputPresent)
     {
         Trace.WriteLine($"ESBUILD {sourceProject}: No Scripts changes since last build and output is present. Skipping build.");
         return false;
@@ -351,6 +374,11 @@ static bool CheckIfNeedsBuild(string recordFilePath, string currentBranch, strin
         Trace.WriteLine($"ESBUILD {sourceProject}: Git branch changed from \"{lastBuild.Branch}\" to \"{currentBranch}\".");
     }
 
+    if (configurationChanged || sourceMapBaseUrlChanged)
+    {
+        return true;
+    }
+
     Trace.WriteLine(scriptsChanged
         ? $"ESBUILD {sourceProject}: Changes detected in Scripts folder. Proceeding with build."
         : $"ESBUILD {sourceProject}: Output directory is empty. Proceeding with build.");
@@ -358,123 +386,18 @@ static bool CheckIfNeedsBuild(string recordFilePath, string currentBranch, strin
 }
 
 /// <summary>
-/// Copies TypeScript files from Core's Scripts directory to Pro's Scripts directory.
-/// Files listed in Pro's esBuild.js with a "pro_" prefix are renamed accordingly.
-/// Only copies files that are newer than the destination.
-/// </summary>
-/// <param name="coreScriptsDir">Path to Core's Scripts directory.</param>
-/// <param name="proScriptsDir">Path to Pro's Scripts directory.</param>
-/// <param name="verbose">If true, logs each file operation.</param>
-static void CopyScriptsToPro(string coreScriptsDir, string proScriptsDir, bool verbose)
-{
-    Trace.WriteLine("ESBUILD PRO: Copying core Scripts to Pro Scripts directory...");
-    if (!Directory.Exists(proScriptsDir))
-    {
-        Directory.CreateDirectory(proScriptsDir);
-    }
-
-    Regex proPrefixedFileRegex = new(@"^\s*'\.\/Scripts\/pro_(?<fileName>\w+)\.ts',\s*$",
-        RegexOptions.Compiled);
-
-    string proEsBuildJsFilePath = Path.GetFullPath(
-        Path.Combine(proScriptsDir, "..", "esBuild.js"));
-
-    List<string> proPrefixedFiles = [];
-
-    foreach (string line in File.ReadAllLines(proEsBuildJsFilePath))
-    {
-        Match match = proPrefixedFileRegex.Match(line);
-        if (match.Success)
-        {
-            string fileName = match.Groups["fileName"].Value;
-            proPrefixedFiles.Add(fileName);
-            Trace.WriteLine($"ESBUILD PRO: Found pro_ file: {fileName}.ts");
-            continue;
-        }
-        if (line.TrimStart().StartsWith("chunkNames"))
-        {
-            // we are past all the pro_ files
-            break;
-        }
-    }
-
-    int copiedCount = 0;
-    int skippedCount = 0;
-    List<string> fileNames = [];
-
-    foreach (string filePath in Directory.GetFiles(coreScriptsDir, "*.ts", SearchOption.AllDirectories))
-    {
-        string fileName = Path.GetFileName(filePath);
-        fileNames.Add(fileName);
-        string destinationFileName = fileName;
-        if (proPrefixedFiles.Contains(Path.GetFileNameWithoutExtension(filePath)))
-        {
-            destinationFileName = $"pro_{fileName}";
-        }
-        string destinationPath = Path.Combine(proScriptsDir, destinationFileName);
-
-        if (!File.Exists(destinationPath))
-        {
-            File.Copy(filePath, destinationPath, true);
-            copiedCount++;
-            if (verbose)
-            {
-                Trace.WriteLine($"ESBUILD PRO: Copied new file: {fileName}");
-            }
-            continue;
-        }
-
-        DateTime sourceDate = File.GetLastWriteTimeUtc(filePath);
-        DateTime destDate = File.GetLastWriteTimeUtc(destinationPath);
-
-        if (sourceDate > destDate
-            // verify that the source isn't a placeholder file
-            && File.ReadLines(filePath).FirstOrDefault()?.Contains("// PLACEHOLDER FOR GEOBLAZOR PRO IMPLEMENTATION") != true)
-        {
-            File.Copy(filePath, destinationPath, true);
-            if (verbose)
-            {
-                Trace.WriteLine($"ESBUILD PRO: Updated file: {fileName}");
-            }
-            copiedCount++;
-        }
-        else
-        {
-            skippedCount++;
-        }
-    }
-    
-    // update arcGisJsInterop references to pro_ prefixed scripts
-    string arcGisJsInteropPath = Path.Combine(proScriptsDir, "arcGisJsInterop.ts");
-    string proArcGisJsInterop = File.ReadAllText(arcGisJsInteropPath);
-
-    foreach (string proFile in proPrefixedFiles)
-    {
-        proArcGisJsInterop = proArcGisJsInterop.Replace($"\"./{proFile}\"", $"\"./pro_{proFile}\"");
-    }
-    
-    File.WriteAllText(arcGisJsInteropPath, proArcGisJsInterop);
-    
-    Trace.WriteLine($"ESBUILD PRO: Copied {copiedCount} files, skipped {skippedCount} files.");
-}
-
-/// <summary>
-/// Watches the active project's Scripts directory (and Core's, when building Pro) for
-/// TypeScript changes, debounces bursts of events from a single save, and re-runs the
-/// npm build on every settled change. Watchers are paused during the rebuild itself so
-/// that the Pro CopyScriptsToPro step does not feedback-trigger another rebuild.
+/// Watches the library's Scripts directory for TypeScript changes, debounces bursts of events
+/// from a single save, and re-runs the npm build on every settled change. Watchers are paused
+/// during the rebuild itself so the rebuild's own writes do not feedback-trigger another one.
 /// Blocks until Ctrl+C.
 /// </summary>
 static async Task RunWatchLoop(
-    bool pro,
     string sourceDir,
-    string coreScriptsDir,
-    string proScriptsDir,
     string scriptsDir,
     string buildCommand,
     bool verbose)
 {
-    string label = pro ? "PRO" : "CORE";
+    string label = "CORE";
     Trace.WriteLine("-----");
     Trace.WriteLine($"ESBUILD {label}: Watching for changes in Scripts folders. Press Ctrl+C to stop.");
 
@@ -515,13 +438,6 @@ static async Task RunWatchLoop(
         Trace.WriteLine($"ESBUILD {label}: Watching {scriptsDir}");
     }
 
-    if (pro && Directory.Exists(coreScriptsDir) &&
-        !string.Equals(Path.GetFullPath(coreScriptsDir), Path.GetFullPath(scriptsDir), StringComparison.OrdinalIgnoreCase))
-    {
-        watchers.Add(CreateWatcher(coreScriptsDir));
-        Trace.WriteLine($"ESBUILD {label}: Watching {coreScriptsDir}");
-    }
-
     const int debounceMs = 500;
 
     try
@@ -539,16 +455,12 @@ static async Task RunWatchLoop(
                 if (!drained) break;
             }
 
-            // Pause watchers — the rebuild itself (esp. CopyScriptsToPro) will touch files we watch
+            // Pause watchers — the rebuild's own writes would otherwise re-trigger it
             foreach (var w in watchers) w.EnableRaisingEvents = false;
 
             try
             {
                 Trace.WriteLine($"ESBUILD {label}: Change detected, rebuilding...");
-                if (pro)
-                {
-                    CopyScriptsToPro(coreScriptsDir, proScriptsDir, verbose);
-                }
                 await ProcessRunner.RunNpmCommand(sourceDir, buildCommand);
                 Trace.WriteLine($"ESBUILD {label}: Rebuild complete. Watching...");
             }
@@ -579,7 +491,7 @@ static async Task RunWatchLoop(
 
 /// <summary>
 /// Saves the build record to a JSON file after a successful build.
-/// Records the current timestamp, previous timestamp, and branch name.
+/// Records the current timestamp, previous timestamp, branch name, and configuration.
 /// The previous timestamp is used by cleanup to identify files safe to delete — only files
 /// older than the PREVIOUS build are removed, so that files MSBuild already cataloged
 /// (from the most recent build) are preserved. This avoids the dotnet/sdk#49988 race condition.
@@ -587,7 +499,10 @@ static async Task RunWatchLoop(
 /// <param name="recordFilePath">Path where the record should be saved.</param>
 /// <param name="branch">The current Git branch name.</param>
 /// <param name="previousTimestamp">The timestamp from the prior build record (shifted to previousTimestamp).</param>
-static void SaveBuildRecord(string recordFilePath, string branch, long previousTimestamp)
+/// <param name="configuration">The Debug or Release configuration that produced the output.</param>
+/// <param name="sourceMapBaseUrl">The effective source-map base URL embedded in the output.</param>
+static void SaveBuildRecord(string recordFilePath, string branch, long previousTimestamp, string configuration,
+    string sourceMapBaseUrl)
 {
     // buffer 30 seconds into the future to avoid edge cases
     long timestamp = DateTimeOffset.UtcNow.AddSeconds(5).ToUnixTimeMilliseconds();
@@ -596,7 +511,9 @@ static void SaveBuildRecord(string recordFilePath, string branch, long previousT
         {
           "timestamp": {{timestamp}},
           "previousTimestamp": {{previousTimestamp}},
-          "branch": "{{branch.Replace("\\", "\\\\").Replace("\"", "\\\"")}}"
+          "branch": "{{branch.Replace("\\", "\\\\").Replace("\"", "\\\"")}}",
+          "configuration": "{{configuration}}",
+          "sourceMapBaseUrl": "{{sourceMapBaseUrl.Replace("\\", "\\\\").Replace("\"", "\\\"")}}"
         }
         """;
     File.WriteAllText(recordFilePath, json);
@@ -613,13 +530,12 @@ static void SaveBuildRecord(string recordFilePath, string branch, long previousT
 /// </summary>
 /// <param name="outputDir">Path to the wwwroot/js output directory.</param>
 /// <param name="previousTimestamp">Cutoff timestamp for deletion; files older than this are removed. Pass the current-build timestamp to keep only the current set, or the previous-build timestamp to keep current + previous.</param>
-/// <param name="proOrCore">Label for log messages ("PRO" or "CORE").</param>
 /// <param name="verbose">If true, logs each deleted file.</param>
-static void CleanupOldChunks(string outputDir, long previousTimestamp, string proOrCore, bool verbose)
+static void CleanupOldChunks(string outputDir, long previousTimestamp, bool verbose)
 {
     if (previousTimestamp <= 0)
     {
-        Trace.WriteLine($"ESBUILD {proOrCore}: No previous build record for cleanup (need 3+ builds). Skipping.");
+        Trace.WriteLine("ESBUILD: No previous build record for cleanup (need 3+ builds). Skipping.");
         return;
     }
 
@@ -634,8 +550,8 @@ static void CleanupOldChunks(string outputDir, long previousTimestamp, string pr
     int errorCount = 0;
 
     // esbuild chunk files have an 8-char uppercase alphanumeric hash before the extension,
-    // e.g. core_AreaMeasurement2D_LJWIAPAM.js / core_AreaMeasurement2D_LJWIAPAM.js.map
-    // Non-chunk files like geoBlazorCore.js do NOT have this pattern and must be preserved.
+    // e.g. gb_AreaMeasurement2D_LJWIAPAM.js / gb_AreaMeasurement2D_LJWIAPAM.js.map
+    // Non-chunk files like geoBlazor.js do NOT have this pattern and must be preserved.
     var chunkHashPattern = new Regex(@"_[A-Z0-9]{8}\.js(\.map)?$", RegexOptions.Compiled);
 
     foreach (string file in Directory.GetFiles(outputDir, "*.js*", SearchOption.TopDirectoryOnly))
@@ -656,7 +572,7 @@ static void CleanupOldChunks(string outputDir, long previousTimestamp, string pr
                 freedBytes += size;
                 if (verbose)
                 {
-                    Trace.WriteLine($"ESBUILD {proOrCore}: Deleted old chunk: {Path.GetFileName(file)}");
+                    Trace.WriteLine($"ESBUILD: Deleted old chunk: {Path.GetFileName(file)}");
                 }
             }
         }
@@ -665,7 +581,7 @@ static void CleanupOldChunks(string outputDir, long previousTimestamp, string pr
             errorCount++;
             if (verbose)
             {
-                Trace.WriteLine($"ESBUILD {proOrCore}: Failed to delete {Path.GetFileName(file)}: {ex.Message}");
+                Trace.WriteLine($"ESBUILD: Failed to delete {Path.GetFileName(file)}: {ex.Message}");
             }
         }
     }
@@ -673,16 +589,16 @@ static void CleanupOldChunks(string outputDir, long previousTimestamp, string pr
     if (deletedCount > 0)
     {
         double freedMB = freedBytes / (1024.0 * 1024.0);
-        Trace.WriteLine($"ESBUILD {proOrCore}: Cleaned up {deletedCount} old chunk files ({freedMB:F1}MB freed).");
+        Trace.WriteLine($"ESBUILD: Cleaned up {deletedCount} old chunk files ({freedMB:F1}MB freed).");
     }
     else
     {
-        Trace.WriteLine($"ESBUILD {proOrCore}: No old chunks to clean up.");
+        Trace.WriteLine("ESBUILD: No old chunks to clean up.");
     }
 
     if (errorCount > 0)
     {
-        Trace.WriteLine($"ESBUILD {proOrCore}: {errorCount} files could not be deleted (may be locked).");
+        Trace.WriteLine($"ESBUILD: {errorCount} files could not be deleted (may be locked).");
     }
 }
 
@@ -714,4 +630,5 @@ static bool GetScriptsModifiedSince(string scriptsDir, long lastTimestamp, strin
     return false;
 }
 
-record BuildRecord(long Timestamp = 0, long PreviousTimestamp = 0, string Branch = "unknown");
+record BuildRecord(long Timestamp = 0, long PreviousTimestamp = 0, string Branch = "unknown",
+    string Configuration = "unknown", string SourceMapBaseUrl = "unknown");

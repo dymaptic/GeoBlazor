@@ -1,0 +1,66 @@
+@using dymaptic.GeoBlazor.Extensions
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [TestMethod]
+    public async Task CanRenderUniqueSimpleMarkerSymbols(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Extent Xmax="-11122504.85982967"
+                        Xmin="-11367103.350342168"
+                        Ymax="4675194.398033299"
+                        Ymin="4430595.907520799">
+                    <SpatialReference Wkid="102100" />
+                </Extent>
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisStreets" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer">
+                        <PortalItem PortalItemId="cdff193a3e3743a5bc770e2743f215b3" />
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // UniqueValueInfo is a record in the 5.x model rather than a component, so a renderer can no
+        // longer be built by nesting <UniqueValueInfo> elements. The renderer is constructed in code
+        // instead; the JavaScript assertion below is unchanged.
+        UniqueValueRenderer renderer = new(field: "PGM_SYS_ACRNM",
+            defaultSymbol: new SimpleMarkerSymbol(color: new MapColor("red"),
+                style: SimpleMarkerSymbolStyle.Circle));
+
+#pragma warning disable BL0005
+        renderer.UniqueValueInfos =
+        [
+            new(Value: "AIR",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("blue"), style: SimpleMarkerSymbolStyle.Cross)),
+            new(Value: "NPDES",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("yellow"), style: SimpleMarkerSymbolStyle.Diamond)),
+            new(Value: "NJ-NJEMS",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("green"), style: SimpleMarkerSymbolStyle.Path)),
+            new(Value: "CA-ENVIROVIEW",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("purple"), style: SimpleMarkerSymbolStyle.Square)),
+            new(Value: "AIRS/AFS",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("orange"), style: SimpleMarkerSymbolStyle.Triangle)),
+            new(Value: "EIS",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("black"), style: SimpleMarkerSymbolStyle.X)),
+            new(Value: "MN-TEMPO",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("darkgreen"), style: SimpleMarkerSymbolStyle.Circle)),
+            new(Value: "FIS",
+                Symbol: new SimpleMarkerSymbol(color: new MapColor("lightblue"), style: SimpleMarkerSymbolStyle.Cross))
+        ];
+#pragma warning restore BL0005
+
+        await layer!.SetRenderer(renderer);
+
+        await AssertJavaScript("rendererAsserts.assertUniqueValueInfos", args: [layer.Id]);
+    }
+}

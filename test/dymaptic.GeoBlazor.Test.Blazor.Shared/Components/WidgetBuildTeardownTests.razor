@@ -1,0 +1,135 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // A widget builder looks up its element, awaits imports for its nested properties, then writes to the element.
+    // Removing the widget during the await leaves the builder writing to an element ArcGIS has destroyed, which
+    // logged "Cannot set properties of undefined (setting 'A')" in EditorWidget and FeatureFormWidget. Hold each
+    // builder after its element lookup, remove that widget (not the whole map, whose aborted view build logs its own
+    // cancellation), wait for the element to be destroyed, then release the builder and check that replacing the
+    // map raises no error.
+    [TestMethod]
+    public async Task TestRemovingWidgetsMidBuildLeavesThePageAbleToRenderAMap(Action renderHandler)
+    {
+        const string methodName = nameof(TestRemovingWidgetsMidBuildLeavesThePageAbleToRenderAMap);
+        bool showEditor = true;
+        bool showFeatureForm = false;
+        bool initialViewRendered = false;
+        await AssertJavaScript("widgetBuildTeardownAsserts.beginCapture");
+
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/widgetBuildTeardownAsserts.js");
+
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetBuildHold", args: "arcgis-editor");
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="@(() => { initialViewRendered = true; })">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                @if (showEditor)
+                {
+                    <EditorWidget />
+                }
+                @if (showFeatureForm)
+                {
+                    <FeatureFormWidget />
+                }
+            </MapView>);
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-editor");
+
+        showEditor = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetBuildHold", args: "arcgis-feature-form");
+        showFeatureForm = true;
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-feature-form");
+
+        showFeatureForm = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        for (int attempt = 0; attempt < 300 && !initialViewRendered; attempt++)
+        {
+            await Task.Delay(100);
+        }
+
+        Assert.IsTrue(initialViewRendered, "The first map never finished rendering before it was replaced.");
+
+        // Hold the widget's requestAnimationFrame readback after the JavaScript builder returns, and hold the
+        // generated .NET view-model readback after its awaited imports and collection await. Removing the widget
+        // at either point must stop the builder quietly instead of reading a destroyed object.
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetRenderFrameHold", args: "arcgis-editor");
+        showEditor = true;
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-editor");
+        showEditor = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetRenderFrameHold", args: "arcgis-feature-form");
+        showFeatureForm = true;
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-feature-form");
+        showFeatureForm = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetReadbackHold", args: "arcgis-editor");
+        showEditor = true;
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-editor");
+        showEditor = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        await AssertJavaScript("widgetBuildTeardownAsserts.armWidgetReadbackHold", args: "arcgis-feature-form");
+        showFeatureForm = true;
+        await InvokeAsync(StateHasChanged);
+        await WaitForWidgetBuildHold(module, methodName, "arcgis-feature-form");
+        showFeatureForm = false;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("widgetBuildTeardownAsserts.releaseWidgetBuildHold");
+
+        await RemoveMapRenderFragment();
+
+        bool finalViewRendered = false;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="@(() => { finalViewRendered = true; renderHandler(); })">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 45);
+
+        for (int attempt = 0; attempt < 300 && !finalViewRendered; attempt++)
+        {
+            await Task.Delay(100);
+        }
+
+        Assert.IsTrue(finalViewRendered, "The page could not render a map after the removed widget builds.");
+        await AssertJavaScript("widgetBuildTeardownAsserts.assertNoBuildErrors");
+    }
+
+    private static async Task WaitForWidgetBuildHold(IJSObjectReference module, string methodName, string tag)
+    {
+        bool held = false;
+
+        for (int attempt = 0; attempt < 600 && !held; attempt++)
+        {
+            await Task.Delay(20);
+            held = await module.InvokeAsync<bool>("isWidgetBuildHeld", methodName);
+        }
+
+        Assert.IsTrue(held, $"The <{tag}> builder was never held after its element lookup.");
+    }
+}

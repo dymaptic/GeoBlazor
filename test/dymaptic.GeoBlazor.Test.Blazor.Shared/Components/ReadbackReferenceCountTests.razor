@@ -1,0 +1,63 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Two live components can read back the same JavaScript object: the first readback mints an id with
+    // resolveGeoBlazorId and the second reuses it. Disposing either component used to unwind that shared id
+    // while the other component still used it. These assertions hold the shared id through a real MapComponent
+    // readback and verify it survives the first holder's disposal and is unwound by the last.
+    [TestMethod]
+    public async Task TestSharedReadbackSurvivesDisposingOneHolder(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(view);
+
+        IJSObjectReference coreJs = await JsModuleManager.GetCoreJsModule(JsRuntime, CancellationToken.None);
+        SimpleRenderer firstHolder = new();
+        SimpleRenderer secondHolder = new();
+        firstHolder.UpdateGeoBlazorReferences(coreJs, view, null);
+        secondHolder.UpdateGeoBlazorReferences(coreJs, view, null);
+
+        try
+        {
+            await AssertJavaScript("readbackReferenceCountAsserts.shareReadback",
+                args: [
+                    firstHolder.DotNetComponentReference, secondHolder.DotNetComponentReference,
+                    view!.Id.ToString(), firstHolder.Id.ToString(), secondHolder.Id.ToString()
+                ]);
+
+            await firstHolder.DisposeAsync();
+            Assert.IsNotNull(secondHolder.Symbol, "The remaining holder lost its read-back child.");
+
+            await AssertJavaScript("readbackReferenceCountAsserts.assertSharedReadbackStillRegistered");
+
+            await secondHolder.DisposeAsync();
+            await AssertJavaScript("readbackReferenceCountAsserts.assertSharedReadbackUnwound");
+        }
+        finally
+        {
+            if (!firstHolder.IsDisposed)
+            {
+                await firstHolder.DisposeAsync();
+            }
+
+            if (!secondHolder.IsDisposed)
+            {
+                await secondHolder.DisposeAsync();
+            }
+        }
+    }
+}

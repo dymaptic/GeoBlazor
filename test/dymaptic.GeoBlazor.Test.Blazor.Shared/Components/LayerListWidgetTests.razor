@@ -1,0 +1,301 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestLayerListWidgetWithLegends(Action renderHandler)
+    {
+        // New event API: OnListItemCreatedFunction fires once per ListItem as it is created.
+        // We mutate each ListItem (make it visible, attach a panel) inside the handler
+        // instead of the old pull-based WaitForListItemToBeCreated loop.
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            await evt.Item.SetHidden(false);
+            // ShowLegendContent is a hand-written panel property, so it is set as an initializer rather
+            // than a constructor argument; the panel renders a Legend from the string 'legend'.
+#pragma warning disable BL0005
+            await evt.Item.SetPanel(new ListItemPanelWidget(open: true) { ShowLegendContent = true });
+#pragma warning restore BL0005
+        }
+
+        AddMapRenderFragment(
+            @<SceneView Class="map-view" OnViewRendered="renderHandler">
+                <WebScene>
+                    <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                </WebScene>
+                <LayerListWidget Position="OverlayPosition.TopRight"
+                                 OnListItemCreatedFunction="OnListItemCreated" />
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the panels to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasLegends");
+    }
+
+    [TestMethod]
+    public async Task TestLayerListWidgetWithStringContent(Action renderHandler)
+    {
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            await evt.Item.SetHidden(false);
+            await evt.Item.SetPanel(new ListItemPanelWidget(open: true, content: ["Test String Content"]));
+        }
+
+        AddMapRenderFragment(
+            @<SceneView Class="map-view" OnViewRendered="renderHandler">
+                <WebScene>
+                    <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                </WebScene>
+                <LayerListWidget Position="OverlayPosition.TopRight"
+                                 OnListItemCreatedFunction="OnListItemCreated" />
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the panels to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasStringContent");
+    }
+
+    [TestMethod]
+    public async Task TestLayerListWidgetWithHtmlContent(Action renderHandler)
+    {
+        // ArcGIS MOVES the node a panel is given (ListItemPanel._attachToNode appends it) and ListItem.destroy()
+        // destroys the panel, taking the node with it. One @ref element shared by every item therefore belongs to
+        // whichever panel outlived the last item re-creation, and the next assignment finds nothing to move - the
+        // race: green on a retry and red on a cold run. Each ListItem now gets an element of
+        // its own, keyed by its GeoBlazor id, so every surviving item's panel holds a node nobody else takes.
+        const string htmlContentIdPrefix = "list-item-panel-html-content-";
+        _htmlContentKeys.Clear();
+        _htmlContentRefs.Clear();
+
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            string key = evt.Item.Id.ToString();
+            _htmlContentKeys.Add(key);
+
+            // The element only exists once the fragment has rendered again, and the reference is captured by that
+            // render, so wait for it rather than assume StateHasChanged completed one.
+            await InvokeAsync(StateHasChanged);
+
+            for (int attempt = 0; attempt < 50 && !_htmlContentRefs.ContainsKey(key); attempt++)
+            {
+                await Task.Delay(20);
+            }
+
+            await evt.Item.SetHidden(false);
+
+            if (_htmlContentRefs.TryGetValue(key, out ElementReference contentRef))
+            {
+                await evt.Item.SetPanel(new ListItemPanelWidget(open: true, content: [contentRef]));
+            }
+        }
+
+        AddMapRenderFragment(
+            @<div>
+                <SceneView Class="map-view" OnViewRendered="renderHandler">
+                    <WebScene>
+                        <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                    </WebScene>
+                    <LayerListWidget Position="OverlayPosition.TopRight"
+                                     OnListItemCreatedFunction="OnListItemCreated" />
+                </SceneView>
+                @foreach (string key in _htmlContentKeys)
+                {
+                    <div @ref="_htmlContentRefs[key]" id="@($"{htmlContentIdPrefix}{key}")">
+                        <span class="test-html">Test HTML Content</span>
+                    </div>
+                }
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the panels to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasPerItemHtmlContent", args: [htmlContentIdPrefix]);
+    }
+
+    [TestMethod]
+    public async Task TestLayerListWidgetWithContainerIdContent(Action renderHandler)
+    {
+        const string containerId = "list-item-panel-container";
+
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            await evt.Item.SetHidden(false);
+            // A legend content arm is also set, to prove containerId wins over the 'legend' fallback.
+            await evt.Item.SetPanel(new ListItemPanelWidget(containerId: containerId, open: true,
+                content: [LayerListListItemPanelContentValue.Legend]));
+        }
+
+        AddMapRenderFragment(
+            @<div>
+                <SceneView Class="map-view" OnViewRendered="renderHandler">
+                    <WebScene>
+                        <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                    </WebScene>
+                    <LayerListWidget Position="OverlayPosition.TopRight"
+                                     OnListItemCreatedFunction="OnListItemCreated" />
+                </SceneView>
+                <div id="@containerId">
+                    <span class="test-container-content">Test Container Content</span>
+                </div>
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the panels to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasContainerIdContent", args: [containerId]);
+    }
+
+    [TestMethod]
+    public async Task TestLayerListWidgetWithWidgetContent(Action renderHandler)
+    {
+        SearchWidget? searchWidget = null;
+        SceneView? sceneView = null;
+
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            await evt.Item.SetHidden(false);
+            await evt.Item.SetPanel(new ListItemPanelWidget(open: true, content: [searchWidget!]));
+        }
+
+        AddMapRenderFragment(
+            @<div>
+                <SceneView @ref="sceneView" Class="map-view" OnViewRendered="renderHandler">
+                    <WebScene>
+                        <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                    </WebScene>
+                    <LayerListWidget Position="OverlayPosition.TopRight"
+                                     OnListItemCreatedFunction="OnListItemCreated" />
+                </SceneView>
+                <SearchWidget @ref="searchWidget" View="sceneView" />
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the search widgets to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasWidgetContent");
+    }
+
+    [TestMethod]
+    public async Task TestLayerListWidgetPanelContentChangeReachesItsBlazorHandler(Action renderHandler)
+    {
+        // ArcGIS moves the panel content element inside `arcgis-layer-list`'s shadow root. A native
+        // `change` is not composed, so it never reaches Blazor's document-level delegation; a composed one crosses
+        // but arrives retargeted to the shadow host, which makes ChangeEventArgs.Value null. Every control below
+        // therefore has to prove its handler ran AND read the control's own value. The select takes the copy path,
+        // the text box the target-rewrite path, and the checkbox both, because a click raises a composed `input`
+        // before the non-composed `change`.
+        const string containerId = "list-item-panel-interactive";
+        _selectValue = null;
+        _checkboxValue = null;
+        _textValue = null;
+        _selectChanged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _checkboxChanged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _textChanged = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task OnListItemCreated(ListItemModifierEvent evt)
+        {
+            Console.WriteLine($"List Item created: {evt.Item.Title}");
+            await evt.Item.SetHidden(false);
+            await evt.Item.SetPanel(new ListItemPanelWidget(containerId: containerId, open: true));
+        }
+
+        AddMapRenderFragment(
+            @<div>
+                <SceneView Class="map-view" OnViewRendered="renderHandler">
+                    <WebScene>
+                        <PortalItem PortalItemId="adfad6ee6c6043238ea64e121bb6429a" />
+                    </WebScene>
+                    <LayerListWidget Position="OverlayPosition.TopRight"
+                                     OnListItemCreatedFunction="OnListItemCreated" />
+                </SceneView>
+                <div id="@containerId">
+                    <select id="panel-select" @onchange="OnPanelSelectChanged">
+                        <option value="min-max">min-max</option>
+                        <option value="standard-deviation">standard deviation</option>
+                    </select>
+                    <input id="panel-checkbox" type="checkbox" checked @onchange="OnPanelCheckboxChanged" />
+                    <input id="panel-text" type="text" @oninput="OnPanelTextChanged" />
+                </div>
+            </div>);
+
+        await WaitForMapToRender(timeoutInSeconds: 90);
+
+        await Task.Delay(2000); // wait for the panels to render properly
+        await AssertJavaScript("layerListWidgetAsserts.assertHasContainerIdContent", args: [containerId]);
+
+        Task selectChanged = _selectChanged!.Task;
+        await AssertJavaScript("layerListWidgetAsserts.changePanelSelect", args: [containerId, "standard-deviation"]);
+        Assert.AreSame(selectChanged, await Task.WhenAny(selectChanged, Task.Delay(TimeSpan.FromSeconds(20))),
+            "The change handler of a control inside the LayerList panel never ran.");
+        Assert.AreEqual("standard-deviation", _selectValue,
+            "The change handler ran but ChangeEventArgs.Value did not carry the selected option.");
+
+        Task checkboxChanged = _checkboxChanged!.Task;
+        await AssertJavaScript("layerListWidgetAsserts.togglePanelCheckbox", args: [containerId]);
+        Assert.AreSame(checkboxChanged, await Task.WhenAny(checkboxChanged, Task.Delay(TimeSpan.FromSeconds(20))),
+            "The change handler of a checkbox inside the LayerList panel never ran.");
+        Assert.AreEqual(false, _checkboxValue,
+            "The checkbox handler ran but ChangeEventArgs.Value did not carry the checked state.");
+
+        // A text control reaches Blazor on the other channel: a native `input` event IS composed and bubbles,
+        // so it crosses the boundary by itself and only arrives with the wrong target. Without the repair the
+        // handler runs and reads the shadow host instead of the input, which is a different failure from the
+        // one above and needs its own proof.
+        Task textChanged = _textChanged!.Task;
+        await AssertJavaScript("layerListWidgetAsserts.typePanelText", args: [containerId, "stretch 12"]);
+        Assert.AreSame(textChanged, await Task.WhenAny(textChanged, Task.Delay(TimeSpan.FromSeconds(20))),
+            "The input handler of a text box inside the LayerList panel never ran.");
+        Assert.AreEqual("stretch 12", _textValue,
+            "The input handler ran but ChangeEventArgs.Value did not carry the typed text.");
+    }
+
+    private Task OnPanelSelectChanged(ChangeEventArgs changeEvent)
+    {
+        _selectValue = changeEvent.Value?.ToString();
+        _selectChanged?.TrySetResult(true);
+
+        return Task.CompletedTask;
+    }
+
+    private Task OnPanelCheckboxChanged(ChangeEventArgs changeEvent)
+    {
+        _checkboxValue = changeEvent.Value as bool?;
+        _checkboxChanged?.TrySetResult(true);
+
+        return Task.CompletedTask;
+    }
+
+    private Task OnPanelTextChanged(ChangeEventArgs changeEvent)
+    {
+        _textValue = changeEvent.Value?.ToString();
+        _textChanged?.TrySetResult(true);
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///     The GeoBlazor ids of the ListItems that asked for an html panel, in creation order, and the element each
+    ///     one owns. Keyed by id rather than title because the scene titles repeat and an item that is re-created
+    ///     is a new instance that needs a node of its own.
+    /// </summary>
+    private readonly List<string> _htmlContentKeys = [];
+    private readonly Dictionary<string, ElementReference> _htmlContentRefs = [];
+
+    private string? _selectValue;
+    private bool? _checkboxValue;
+    private string? _textValue;
+    private TaskCompletionSource<bool>? _selectChanged;
+    private TaskCompletionSource<bool>? _checkboxChanged;
+    private TaskCompletionSource<bool>? _textChanged;
+}

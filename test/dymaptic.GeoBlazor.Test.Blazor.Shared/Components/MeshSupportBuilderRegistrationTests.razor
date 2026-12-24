@@ -1,0 +1,77 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Regression coverage for GeoBlazor issues #1203 and #1207: the hand-written MeshComponent and
+    // MeshVertexAttributes builders register their JavaScript objects, and the generated setters resolve them through
+    // getJsComponent. Before #1203 the setters silently returned at the null JsComponentReference, so changing a
+    // component's name or a vertex attribute's UV values never reached the live ArcGIS mesh. The material and texture
+    // legs also cover the support value objects that #1207 decided must stay strongly held, since a texture is built
+    // through the generated material builder and then mutated by its own generated setter.
+    [TestMethod]
+    public async Task TestMeshSupportSettersReachTheLiveGeometry(Action renderHandler)
+    {
+#pragma warning disable GeoBlazor_Untested
+        GraphicsLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<SceneView Class="map-view" MapRenderTimeoutInMilliseconds="180000" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 120);
+        Assert.IsNotNull(layer);
+
+        MeshVertexAttributes vertexAttributes = new(
+            position: [0, 0, 0, 1, 0, 0, 0, 1, 0],
+            uv: [0, 0, 1, 0, 0, 1]);
+        MeshTexture texture = new(url: "https://example.com/initial.png");
+        MeshMaterial material = new(colorTexture: texture);
+        MeshComponent component = new(faces: [0, 1, 2], material: material, name: "initial-component");
+        Mesh mesh = new(components: [component],
+            spatialReference: SpatialReference.Wgs84,
+            vertexAttributes: vertexAttributes,
+            vertexSpace: new MeshLocalVertexSpace([-100, 40, 0]));
+
+        await layer!.Add(new Graphic(mesh));
+        await component.SetName("renamed-component");
+        await vertexAttributes.SetUv([0.25, 0.75, 1, 0, 0, 1]);
+        await texture.SetUrl("https://example.com/renamed.png");
+
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/meshBuilderAsserts.js");
+        string report = await module.InvokeAsync<string>("readMeshSupportState",
+            layer.Id, component.Id, vertexAttributes.Id, texture.Id);
+
+        using JsonDocument parsed = JsonDocument.Parse(report);
+        JsonElement root = parsed.RootElement;
+
+        Assert.AreEqual("mesh", root.GetProperty("geometryType").GetString(),
+            $"The mesh graphic never reached the graphics layer. Driver report: {report}");
+        Assert.AreEqual("renamed-component", root.GetProperty("componentName").GetString(),
+            $"MeshComponent.SetName did not reach the live ArcGIS component. Driver report: {report}");
+        Assert.AreEqual("[0.25,0.75,1,0,0,1]", root.GetProperty("vertexAttributesUv").GetRawText(),
+            $"MeshVertexAttributes.SetUv did not reach the live ArcGIS vertex attributes. Driver report: {report}");
+        Assert.AreEqual("https://example.com/renamed.png", root.GetProperty("textureUrl").GetString(),
+            $"MeshTexture.SetUrl did not reach the live ArcGIS color texture. Driver report: {report}");
+        Assert.IsTrue(root.GetProperty("componentRegistered").GetBoolean(),
+            $"buildJsMeshComponent did not register its object under the component id. Driver report: {report}");
+        Assert.IsTrue(root.GetProperty("vertexAttributesRegistered").GetBoolean(),
+            $"buildJsMeshVertexAttributes did not register its object under the vertex attributes id. Driver report: {report}");
+        Assert.IsTrue(root.GetProperty("textureRegistered").GetBoolean(),
+            $"buildJsMeshTexture did not register its object under the texture id. Driver report: {report}");
+        Assert.IsTrue(root.GetProperty("vertexAttributesSame").GetBoolean(),
+            $"The registered vertex attributes are not the live mesh vertex attributes. Driver report: {report}");
+        Assert.IsTrue(root.GetProperty("textureSame").GetBoolean(),
+            $"The registered texture is not the live material color texture. Driver report: {report}");
+#pragma warning restore GeoBlazor_Untested
+    }
+}

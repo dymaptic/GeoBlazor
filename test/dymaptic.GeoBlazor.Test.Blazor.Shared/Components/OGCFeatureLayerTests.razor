@@ -1,0 +1,130 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanRenderOGCFeatureLayer(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" 
+                      OnViewRendered="renderHandler"
+                      Zoom="11" 
+                      Center="@(new Point(-5.58535328514654, 35.94185329136365))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                    </Basemap>
+                    <OGCFeatureLayer Url="https://api-features.ign.es/"
+                                     CollectionId="namedplace" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        await AssertJavaScript("assertLayerExists", args: "ogc-feature");
+    }
+
+    [TestMethod]
+    public async Task TestOGCFeatureLayerViewHighlight_WithObjectId(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreateHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" 
+                      OnViewRendered="renderHandler"
+                       OnViewLayerviewCreate="layerViewCreateHandler"
+                      Zoom="11" 
+                      Center="@(new Point(-5.58535328514654, 35.94185329136365))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                    </Basemap>
+                    <OGCFeatureLayer Url="https://api-features.ign.es/"
+                                     CollectionId="namedplace" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<OGCFeatureLayer>();
+        await AssertJavaScript("assertLayerExists", args: "ogc-feature");
+        OGCFeatureLayerView layerView = (OGCFeatureLayerView)createEvent.LayerView!;
+        Query query = (await layerView.CreateQuery())!;
+        query.Where = "1 = 1";
+        query.Num = 1;
+        ObjectId[] queryResult = (await layerView.QueryObjectIds(query))!;
+        Assert.IsTrue(queryResult.Length > 0);
+        ResourceHandle handle = (await layerView.Highlight(queryResult))!;
+        // No error means success
+        await handle.Remove();
+    }
+    [TestMethod]  
+    public async Task TestOGCFeatureLayerViewHighlight_WithGraphic(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreateHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" 
+                      OnViewRendered="renderHandler"
+                       OnViewLayerviewCreate="layerViewCreateHandler"
+                      Zoom="11" 
+                      Center="@(new Point(-5.58535328514654, 35.94185329136365))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                    </Basemap>
+                    <OGCFeatureLayer Url="https://api-features.ign.es/"
+                                     CollectionId="namedplace" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<OGCFeatureLayer>();
+        await AssertJavaScript("assertLayerExists", args: "ogc-feature");
+        OGCFeatureLayerView layerView = (OGCFeatureLayerView)createEvent.LayerView!;
+        Query query = (await layerView.CreateQuery())!;
+        query.Where = "1 = 1";
+        query.Num = 1;
+        FeatureSet queryResult = (await layerView.QueryFeatures(query))!;
+        Assert.IsTrue(queryResult.Features!.Length > 0);
+        ResourceHandle handle = (await layerView.Highlight(queryResult.Features![0]))!;
+        // No error means success
+        await handle.Remove();
+    }
+    
+    [TestMethod]
+    public async Task TestOGCFeatureLayerViewHighlight_ErrorHandling(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreateHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" 
+                      OnViewRendered="renderHandler"
+                       OnViewLayerviewCreate="layerViewCreateHandler"
+                      Zoom="11" 
+                      Center="@(new Point(-5.58535328514654, 35.94185329136365))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                    </Basemap>
+                    <OGCFeatureLayer Url="https://api-features.ign.es/"
+                                     CollectionId="namedplace" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<OGCFeatureLayer>();
+        await AssertJavaScript("assertLayerExists", args: "ogc-feature");
+        OGCFeatureLayerView layerView = (OGCFeatureLayerView)createEvent.LayerView!;
+        // ArcGIS treats an empty target list as a no-op, so an empty collection must return without
+        // throwing. The earlier ArgumentException/NullReferenceException expectations here came from a
+        // hand-written validation layer that the generated Highlight overloads replaced.
+        ResourceHandle? emptyTargetHandle = await layerView.Highlight((IReadOnlyCollection<ObjectId>)[]);
+
+        if (emptyTargetHandle is not null)
+        {
+            await emptyTargetHandle.Remove();
+        }
+
+        // A null target has no objectID to highlight, so the failure must surface to .NET rather than
+        // being swallowed. Verified 2026-08-11: the generated wrapper drops a target it cannot match
+        // instead of passing it on, so this currently no-ops; it must throw once the wrapper forwards
+        // unmatched targets to ArcGIS.
+        await Assert.ThrowsAsync<Exception>(async () => await layerView.Highlight((Graphic?)null!));
+    }
+}

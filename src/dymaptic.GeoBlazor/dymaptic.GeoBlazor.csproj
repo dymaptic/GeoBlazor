@@ -1,0 +1,167 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+    <PropertyGroup>
+        <PackageId>dymaptic.GeoBlazor</PackageId>
+        <RootNamespace>dymaptic.GeoBlazor</RootNamespace>
+        <PackageTags>Blazor;ArcGIS;JsInterop;Javascript;Asp.NET</PackageTags>
+        <Description>
+            GeoBlazor is a GIS Component Library and SDK for building interactive maps in Blazor, powered by ArcGIS.
+            For more information, visit https://www.geoblazor.com or contact dymaptic at geoblazor@dymaptic.com
+        </Description>
+        <Title>GeoBlazor</Title>
+        <PackageLicenseExpression>MIT</PackageLicenseExpression>
+        <PackageVersion>$(GeoBlazorVersion)</PackageVersion>
+        <Version>$(GeoBlazorVersion)</Version>
+        <Authors>dymaptic</Authors>
+        <Company>dymaptic</Company>
+        <Copyright>©2025 by dymaptic</Copyright>
+        <PackageReadmeFile>ReadMe.md</PackageReadmeFile>
+        <RepositoryUrl>https://github.com/dymaptic/GeoBlazor</RepositoryUrl>
+        <PackageProjectUrl>https://geoblazor.com</PackageProjectUrl>
+        <RepositoryType>git</RepositoryType>
+        <PackageIcon>GeoBlazor-Icon-500px.png</PackageIcon>
+        <GeneratePackageOnBuild Condition="$(GeneratePackage) == 'true'">true</GeneratePackageOnBuild>
+        <TargetFramework>net10.0</TargetFramework>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <!--    GeoBlazor_Untested: dymaptic's own "this API has no test" diagnostic.
+                RS0026/RS0027: the optional-parameter overload rules. The V5 surface inherits V4's
+                all-optional-parameter constructors and its GoTo/HitTest/Highlight overload families, so
+                satisfying these would mean redesigning hundreds of shipped members; CODE_STYLE-CSHARP.md
+                already records RS0027 as disabled across the GeoBlazor repos.
+                RS0041: every report is the Razor compiler's BuildRenderTree(RenderTreeBuilder) on a
+                component, which the generator emits under #nullable disable, so the parameter is oblivious
+                and cannot be annotated. Hand-written members stay annotated, which is what the ! and ?
+                suffixes in PublicAPI.*.txt verify.
+                The API-baseline rules (RS0016/RS0017/RS0036/RS0037) stay on. -->
+        <NoWarn>GeoBlazor_Untested;RS0026;RS0027;RS0041</NoWarn>
+        <LangVersion>latest</LangVersion>
+        <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+        <IsTrimmable>false</IsTrimmable>
+        <BlazorWebAssemblyEnableLinking>false</BlazorWebAssemblyEnableLinking>
+        <!-- Release maps are hosted separately, so only the Debug build ships them beside the scripts. -->
+        <GeoBlazorSourceMapOutputPath Condition="'$(GeoBlazorSourceMapOutputPath)' == ''">$(MSBuildProjectDirectory)/bin/$(Configuration)/sourcemaps</GeoBlazorSourceMapOutputPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.PublicApiAnalyzers" Version="3.3.4">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+    </ItemGroup>
+
+    <ItemGroup>
+        <SupportedPlatform Include="browser" />
+        <InternalsVisibleTo Include="dymaptic.GeoBlazor.CodeGen" />
+        <InternalsVisibleTo Include="dymaptic.GeoBlazor.Sample.Shared" />
+        <InternalsVisibleTo Include="dymaptic.GeoBlazor.Test.Blazor.Shared" />
+        <InternalsVisibleTo Include="dymaptic.GeoBlazor.Test.Unit" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <PackageReference Include="DefaultDocumentation" Version="1.2.5" PrivateAssets="all" />
+        <PackageReference Include="protobuf-net" Version="3.2.56" />
+    </ItemGroup>
+    <ItemGroup>
+        <PackageReference Include="Microsoft.AspNetCore.Components.Web" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Binder" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Http" Version="10.0.16" />
+    </ItemGroup>
+    <PropertyGroup Condition="$(Configuration) == 'RELEASE' AND $(GenerateXmlComments) != 'false'">
+        <GenerateDocumentationFile>true</GenerateDocumentationFile>
+        <DisableDefaultDocumentation Condition="$(GenerateDocs) != 'true'">true</DisableDefaultDocumentation>
+        <DefaultDocumentationFolder>Documentation</DefaultDocumentationFolder>
+        <DefaultDocumentationGeneratedPages>Types</DefaultDocumentationGeneratedPages>
+        <DefaultDocumentationGeneratedAccessModifiers>Public</DefaultDocumentationGeneratedAccessModifiers>
+        <DefaultDocumentationIncludeUndocumentedItems>true</DefaultDocumentationIncludeUndocumentedItems>
+        <DefaultDocumentationConfigurationFile>DefaultDocumentation.json</DefaultDocumentationConfigurationFile>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <None Include="GeoBlazor-Icon-500px.png" Pack="true" PackagePath="" />
+        <None Include="gb_white_text_300px.png" Pack="true" PackagePath="" />
+        <Content Remove="package.json" />
+        <Content Remove="package-lock.json" />
+        <Content Remove="tsconfig.json" />
+        <Content Remove="DefaultDocumentation.json" />
+        <None Include="package.json" Pack="false" />
+        <None Include="tsconfig.json" Pack="false" />
+        <!-- Long-form class docs: Markdown beside the sources, never in the package. -->
+        <None Include="LongForm\**\*.md" Pack="false" />
+        <!-- Hand-written C# doc examples, keyed to the generator's DocExamples/inventory.json. Source the docs
+             build reads through the LongForm pages it regenerates, so it stays beside those pages. -->
+        <None Include="DocExamples\**\*.md" Pack="false" />
+        <None Remove="ReadMe.md" />
+        <None Include="ReadMe.md" Pack="true" PackagePath="" />
+        <!-- Covers the third-party code inside the JavaScript bundle this package ships. The templates package
+             carries Bootstrap and Open Sans, and has its own notice under templates/. -->
+        <None Include="..\..\THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+        <!-- amCharts' linkware license requires its original license file to travel with its code, so the file
+             ships verbatim rather than only being reproduced inside the notice above. -->
+        <None Include="ThirdPartyNotices\amcharts5\LICENSE" Pack="true" PackagePath="ThirdPartyNotices\amcharts5\" />
+        <None Include="build\dymaptic.GeoBlazor.targets" Pack="true" PackagePath="build\" />
+        <None Include="build\dymaptic.GeoBlazor.StaticWebAssets.targets" Pack="true" PackagePath="build\" />
+        <None Include="buildMultiTargeting\dymaptic.GeoBlazor.targets" Pack="true" PackagePath="buildMultiTargeting\" />
+        <None Include="buildTransitive\dymaptic.GeoBlazor.targets" Pack="true" PackagePath="buildTransitive\" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Content Remove="node_modules\**" />
+        <!-- ESBuild does not emit these unused per-entry/chunk stylesheets; also exclude stale local output. -->
+        <Content Remove="wwwroot\js\**\*.css" />
+        <Content Remove="wwwroot\js\**\*.map" Condition="'$(Configuration)' == 'Release'" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <AdditionalFiles Include="PublicAPI.Shipped.txt" />
+      <AdditionalFiles Include="PublicAPI.Unshipped.txt" />
+      <AdditionalFiles Include="package.json" />
+      <AdditionalFiles Include="Scripts/*.ts" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Folder Include="Documentation/" />
+        <Folder Include="DocExamples/" />
+        <Folder Include="LongForm/" />
+        <Folder Include="wwwroot/js" Watch="false" />
+        <Content Remove="esBuild*" Watch="false" Pack="false" />
+    </ItemGroup>
+
+    <ItemGroup Condition="'$(DotNetWatchBuild)'=='true'">
+        <Content Update="Scripts\**;wwwroot\**;node_modules\**;esBuild*" Watch="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="..\dymaptic.GeoBlazor.SourceGenerator\dymaptic.GeoBlazor.SourceGenerator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="..\dymaptic.GeoBlazor.Analyzers\dymaptic.GeoBlazor.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+        <ProjectReference Include="..\dymaptic.GeoBlazor.Analyzers.Internal\dymaptic.GeoBlazor.Analyzers.Internal.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    </ItemGroup>
+
+    <!-- Ship the consumer-facing Roslyn analyzers (dymaptic.GeoBlazor.Analyzers) to NuGet consumers.
+         The Analyzer ProjectReference above only applies them to projects building against this repo;
+         placing the assembly under analyzers/dotnet/cs in the package makes them run in consumer projects
+         as well. One package ships them now that the Pro package is retired.
+         dymaptic.GeoBlazor.Analyzers.Internal enforces GeoBlazor-developer-only conventions and is
+         deliberately NOT packed. -->
+    <ItemGroup>
+        <None Include="..\dymaptic.GeoBlazor.Analyzers\bin\$(Configuration)\netstandard2.0\dymaptic.GeoBlazor.Analyzers.dll" Pack="true" PackagePath="analyzers\dotnet\cs" Visible="false" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <Compile Condition="$(Configuration) == 'SourceGen Highlighting'" Include="$(BaseIntermediateOutputPath)$(Configuration)\$(TargetFramework)\generated\**\*.g.cs" />
+    </ItemGroup>
+
+    <!-- Applied to this project's own static web assets too, not just to package consumers, so the endpoints
+         that ship in the package already carry the corrected headers and dropped module properties. -->
+    <Import Project="build\dymaptic.GeoBlazor.StaticWebAssets.targets" />
+
+    <!-- The release workflow uploads this zip beside the packages, and GeoBlazor.com's deploy extracts it to
+         /sourcemaps/<version>/. It is built outside the package payload and never referenced by the nupkg. -->
+    <Target Name="CreateGeoBlazorSourceMapsZip"
+            AfterTargets="Build"
+            Condition="'$(Configuration)' == 'Release' and Exists('$(GeoBlazorSourceMapOutputPath)')">
+        <MakeDir Directories="$(MSBuildProjectDirectory)/bin/$(Configuration)" />
+        <ZipDirectory SourceDirectory="$(GeoBlazorSourceMapOutputPath)"
+                      DestinationFile="$(MSBuildProjectDirectory)/bin/$(Configuration)/dymaptic.GeoBlazor.$(GeoBlazorVersion).sourcemaps.zip"
+                      Overwrite="true" />
+    </Target>
+</Project>

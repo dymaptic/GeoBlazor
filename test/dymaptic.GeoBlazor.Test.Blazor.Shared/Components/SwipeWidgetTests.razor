@@ -1,0 +1,59 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // The arcgis-swipe element's position is the swipe handle's percentage of the view, and it defaults to 25.
+    // The V4 SwipePosition parameter did not survive the V5 rewrite, so the value the samples page /swipe sets
+    // landed in AdditionalAttributes and never reached the element.
+    //
+    // Three paths have to land on the element's current `position` property: the first render, a parameter change
+    // on a later render (which goes through the TypeScript wrapper's updateComponent), and SetSwipePosition. The
+    // getter has to read the element, not the value C# already holds, so the drag the user performs is not lost.
+    [TestMethod]
+    public async Task TestSwipePositionReachesTheElement(Action renderHandler)
+    {
+        // The runner reuses this component instance when it retries a failed test, so the starting value has to be
+        // restored rather than left at whatever the previous attempt set.
+        _swipePosition = 30;
+        SwipeWidget? widget = null;
+        GraphicsLayer? leadingLayer = null;
+        GraphicsLayer? trailingLayer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <GraphicsLayer @ref="leadingLayer" />
+                    <GraphicsLayer @ref="trailingLayer" />
+                </Map>
+                <SwipeWidget @ref="widget"
+                             SwipePosition="@_swipePosition"
+                             LeadingLayers="@(leadingLayer is null ? null : [leadingLayer])"
+                             TrailingLayers="@(trailingLayer is null ? null : [trailingLayer])" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertWidgetExists", args: "esri.widgets.Swipe");
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [widget!.Id, "position", 30]);
+
+        // A changed parameter on a later render reaches the element through the wrapper's updateComponent.
+        // WaitForMapToRender is one-shot - it consumes the render signal - so wait on the assertion instead.
+        _swipePosition = 45;
+        await InvokeAsync(StateHasChanged);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [widget.Id, "position", 45]);
+
+        await widget.SetSwipePosition(60);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [widget.Id, "position", 60]);
+
+        // Move the element behind C#'s back, the way dragging the handle does, and prove the getter reads it.
+        await AssertJavaScript("setObjectPropertyValue", args: [widget.Id, "position", 72]);
+        Assert.AreEqual(72, await widget.GetSwipePosition());
+    }
+
+    private double? _swipePosition = 30;
+}

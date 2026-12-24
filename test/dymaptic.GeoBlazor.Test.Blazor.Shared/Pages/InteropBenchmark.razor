@@ -1,0 +1,304 @@
+@page "/interop-bench"
+@using dymaptic.GeoBlazor.Serialization
+@using dymaptic.GeoBlazor.Settings
+@using System.Text.Json
+@using System.Text.Json.Serialization
+@inject IJSRuntime JsRuntime
+@inject NavigationManager NavigationManager
+@implements IAsyncDisposable
+
+@*
+    The interop benchmark page. It measures what one event argument costs when it crosses as a JavaScript data
+    stream, which is what every generated OnJs* handler takes today, against the same payload crossing as text
+    in the method call itself. CORE_InteropBenchmarkDriver in dymaptic.GeoBlazor.Test.Automation drives it; see
+    Plans/2026-11-24-interop-optimization-plan.md, candidate 1.
+
+    The page deliberately inherits nothing from TestRunnerBase: its result is a table of milliseconds, not a
+    pass or fail, so it must stay out of the test-runner page list and out of the harness test accounting.
+*@
+
+<h1>Interop Benchmark</h1>
+
+<p data-testid="bench-mode">Render mode: @_mode</p>
+
+<p>
+    Each row reports the median per-event cost, in milliseconds, of the same JSON payload reaching one
+    JavaScript-invoked handler over two transports: a stream reference, as every generated event handler takes
+    its argument today, and text in the call itself. Serialization runs outside the timed region, so the
+    difference between the columns is the transport.
+</p>
+
+@if (_error is not null)
+{
+    <p class="failed" data-testid="bench-error">@_error</p>
+}
+
+@if (_rows.Count > 0)
+{
+    <table data-testid="bench-table">
+        <thead>
+        <tr>
+            <th>Payload</th>
+            <th>JSON bytes</th>
+            <th>Stream ms</th>
+            <th>Text ms</th>
+            <th>Stream spread ms</th>
+            <th>Text spread ms</th>
+        </tr>
+        </thead>
+        <tbody>
+        @foreach (BenchmarkRow row in _rows)
+        {
+            double? textMedian = row.TextMedianMs;
+
+            <tr>
+                <td>@row.Name</td>
+                <td>@row.Bytes</td>
+                <td>@row.StreamMedianMs.ToString("F3")</td>
+                @if (row.TextSkipped is null && textMedian is { } measuredText)
+                {
+                    <td>@measuredText.ToString("F3")</td>
+                    <td>@row.StreamMinMs.ToString("F3") - @row.StreamMaxMs.ToString("F3")</td>
+                    <td>@row.TextMinMs!.Value.ToString("F3") - @row.TextMaxMs!.Value.ToString("F3")</td>
+                }
+                else
+                {
+                    <td colspan="3">@row.TextSkipped</td>
+                }
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+<pre data-testid="bench-results" style="display: none">@_resultsJson</pre>
+
+@if (_finished)
+{
+    <div data-testid="bench-done">done</div>
+}
+
+@code {
+    /// <summary>
+    ///     The text path's handler: one JSON string in the call itself, deserialized exactly as the return
+    ///     path deserializes its text, with GeoBlazor's options.
+    /// </summary>
+    [JSInvokable]
+    public Task OnJsTextEvent(string? json)
+    {
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        object? value = IJSStreamReferenceExtensions.DeserializeJsJSON(json ?? NullPayload, typeof(JsonElement),
+            () => GeoBlazorSerialization.JsonSerializerOptions);
+        Interlocked.Add(ref _textAllocatedBytes, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+
+        if (value is JsonElement element)
+        {
+            _characterSink += element.GetRawText().Length;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    ///     The stream path's handler: the argument shape every generated <c>OnJs*</c> handler takes today.
+    /// </summary>
+    [JSInvokable]
+    public async Task OnJsStreamEvent(IJSStreamReference jsStreamRef)
+    {
+        long allocatedBefore = GC.GetAllocatedBytesForCurrentThread();
+        JsonElement? value = await jsStreamRef.ReadJsStreamReferenceAsJSON<JsonElement?>();
+        Interlocked.Add(ref _streamAllocatedBytes, GC.GetAllocatedBytesForCurrentThread() - allocatedBefore);
+
+        if (value is { } element)
+        {
+            _characterSink += element.GetRawText().Length;
+        }
+    }
+
+    /// <summary>
+    ///     The last step the JavaScript module reported, so a failed run names the payload and transport it died on.
+    /// </summary>
+    [JSInvokable]
+    public Task OnJsBenchmarkProgress(string step)
+    {
+        _progress = step;
+
+        return Task.CompletedTask;
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _dotNetReference?.Dispose();
+
+        if (_jsModule is null) return;
+
+        try
+        {
+            await _jsModule.DisposeAsync();
+        }
+        catch (JSDisconnectedException)
+        {
+            // the circuit is gone, so the module reference went with it
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        // OnAfterRenderAsync runs only for an interactive render, so the prerendered pass never reaches
+        // JavaScript. The _started guard stops a re-render from running the benchmark a second time.
+        if (!firstRender || _started) return;
+
+        _started = true;
+
+        try
+        {
+            BlazorEnvironment.Initialize(JsRuntime);
+            _mode = BlazorEnvironment.IsServer
+                ? nameof(BlazorMode.Server)
+                : BlazorEnvironment.IsHybrid
+                    ? nameof(BlazorMode.Hybrid)
+                    : nameof(BlazorMode.WebAssembly);
+
+            (int rounds, int iterations, int warmups) = ReadRunShape();
+
+            // Blazor Server cancels an awaited JavaScript call after CircuitOptions.JSInteropDefaultCallTimeout, which
+            // is one minute even when no host sets it. This call runs every payload on both transports, which takes
+            // minutes under load, so it needs its own timeout or it dies with TaskCanceledException part way through.
+            // Set per call rather than on the circuit: the allowance covers this measurement, not the suite.
+            //
+            // Server also refuses a message above its SignalR receive limit, and the library streams anything above its
+            // text threshold rather than sending it as text, so a larger payload has no text column to measure. Its row
+            // reports that instead of a failed call. WebAssembly has no transport and ignores the setting, so every
+            // payload is measured there.
+            long textLimitBytes = BlazorEnvironment.IsServer ? JsSyncManager.ServerTextReturnThreshold : long.MaxValue;
+
+            _dotNetReference = DotNetObjectReference.Create(this);
+            _jsModule = await JsRuntime.InvokeAsync<IJSObjectReference>("import", ModulePath);
+
+            List<BenchmarkRow> rows = await _jsModule.InvokeAsync<List<BenchmarkRow>>("runAll", InvokeTimeout,
+                _dotNetReference, new { rounds, iterations, warmups, textLimitBytes });
+
+            _rows = rows;
+            _resultsJson = JsonSerializer.Serialize(new
+            {
+                mode = _mode,
+                rounds,
+                iterations,
+                warmups,
+                textLimitBytes = textLimitBytes == long.MaxValue ? (long?)null : textLimitBytes,
+                streamAllocatedKilobytes = _streamAllocatedBytes / BytesPerKilobyte,
+                textAllocatedKilobytes = _textAllocatedBytes / BytesPerKilobyte,
+                // Only WebAssembly allocates on one thread for the whole run, so only there is the
+                // per-thread counter meaningful.
+                allocationsMeasured = _mode == nameof(BlazorMode.WebAssembly),
+                deserializedCharacters = _characterSink,
+                results = rows
+            }, s_serializerOptions);
+        }
+        catch (Exception ex)
+        {
+            // The last step the module reported is part of the failure: a refused message cancels the interop call
+            // with nothing to say about which payload or transport was running, and the difference between "the text
+            // path is over the limit" and "the stream path is over the limit" decides what the row means.
+            _error = $"{ex}{Environment.NewLine}Last step: {_progress}";
+        }
+        finally
+        {
+            _finished = true;
+            StateHasChanged();
+        }
+    }
+
+    /// <summary>
+    ///     The run's shape from the query string, defaulting to the findings' protocol: eleven rounds and
+    ///     three warm-up calls per path. <c>iterations</c> is a ceiling; the module asks for fewer iterations
+    ///     as the payload grows, because one megabyte costs about a second per call in WebAssembly.
+    /// </summary>
+    private (int Rounds, int Iterations, int Warmups) ReadRunShape()
+    {
+        Uri uri = NavigationManager.ToAbsoluteUri(NavigationManager.Uri);
+        Dictionary<string, StringValues> query = QueryHelpers.ParseQuery(uri.Query);
+
+        return (ReadOption(query, "rounds", DefaultRounds), ReadOption(query, "iterations", DefaultIterations),
+            ReadOption(query, "warmups", DefaultWarmups));
+    }
+
+    private static int ReadOption(Dictionary<string, StringValues> query, string name, int fallback)
+    {
+        return query.TryGetValue(name, out StringValues value)
+            && int.TryParse(value.ToString(), out int parsed)
+            && (parsed > 0)
+                ? parsed
+                : fallback;
+    }
+
+    private const int DefaultRounds = 11;
+    private const int DefaultIterations = 200;
+    private const int DefaultWarmups = 3;
+
+    /// <summary>
+    ///     How long the one JavaScript call that runs the whole benchmark may take. It is far above the circuit's
+    ///     one-minute default because the run covers three payloads on two transports, and far enough above the
+    ///     driver's own wait that the driver, not this timeout, reports a slow run.
+    /// </summary>
+    private static readonly TimeSpan InvokeTimeout = TimeSpan.FromMinutes(25);
+    private const int BytesPerKilobyte = 1024;
+    private const string ModulePath = "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/interopBenchmark.js";
+    private const string NullPayload = "null";
+
+    private static readonly JsonSerializerOptions s_serializerOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    private DotNetObjectReference<InteropBenchmark>? _dotNetReference;
+    private IJSObjectReference? _jsModule;
+    private IReadOnlyList<BenchmarkRow> _rows = [];
+    private string? _resultsJson;
+    private string? _error;
+    private string _mode = "unknown";
+    private string _progress = "nothing reported yet";
+    private bool _started;
+    private bool _finished;
+    private long _streamAllocatedBytes;
+    private long _textAllocatedBytes;
+    private long _characterSink;
+
+    /// <summary>
+    ///     One payload's result, as the JavaScript module reports it: the median of the per-round medians for
+    ///     each transport, and the range those round medians spanned.
+    /// </summary>
+    public sealed record BenchmarkRow
+    {
+        /// <summary>The payload's label, such as <c>20 fields</c>.</summary>
+        public required string Name { get; init; }
+
+        /// <summary>The payload's size as serialized JSON text, in UTF-8 bytes.</summary>
+        public long Bytes { get; init; }
+
+        /// <summary>The median per-event cost of the stream transport, in milliseconds.</summary>
+        public double StreamMedianMs { get; init; }
+
+        /// <summary>The median per-event cost of the text transport, in milliseconds, or null when it was not measured.</summary>
+        public double? TextMedianMs { get; init; }
+
+        /// <summary>The shortest round median the stream transport recorded, in milliseconds.</summary>
+        public double StreamMinMs { get; init; }
+
+        /// <summary>The longest round median the stream transport recorded, in milliseconds.</summary>
+        public double StreamMaxMs { get; init; }
+
+        /// <summary>The shortest round median the text transport recorded, in milliseconds, or null when it was not measured.</summary>
+        public double? TextMinMs { get; init; }
+
+        /// <summary>The longest round median the text transport recorded, in milliseconds, or null when it was not measured.</summary>
+        public double? TextMaxMs { get; init; }
+
+        /// <summary>
+        ///     Why the text transport was not measured for this payload, or null when it was. A payload above the
+        ///     host's text threshold never crosses as text, so it has no text cost to report.
+        /// </summary>
+        public string? TextSkipped { get; init; }
+    }
+}

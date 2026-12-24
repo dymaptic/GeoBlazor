@@ -1,0 +1,71 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // "AuburnElectric" (item ee0bda7069c74d9ea86c1ecb4ca2de92) in the same public Esri sample org as
+    // the CatalogLayer fixture, published as "SubtypeGroupLayer data for demo purposes". Layer 0
+    // ("Electric Distribution Device") has subtypeField ASSETGROUP with 9 subtypes and 112 features,
+    // and is readable anonymously. The Esri "Intro to SubtypeGroupLayer" NapervilleElectric item is
+    // NOT usable: its service sits behind a utility.arcgis.com portal-item proxy that returns 403
+    // both anonymously and with the test API key.
+    private const string AuburnElectricUrl =
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/AuburnElectric/FeatureServer/0";
+
+    [TestMethod]
+    public async Task TestCanRenderSubtypeGroupLayer(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Zoom="17"
+                      Center="@(new Point(-85.4795, 32.5647))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <SubtypeGroupLayer Url="@AuburnElectricUrl" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        await AssertJavaScript("assertLayerExists", args: "subtype-group");
+    }
+
+    [TestMethod]
+    public async Task TestSubtypeGroupLayerBasePropertiesRoundTrip(Action renderHandler)
+    {
+        SubtypeGroupLayer? subtypeGroupLayer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Zoom="17"
+                      Center="@(new Point(-85.4795, 32.5647))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <SubtypeGroupLayer @ref="subtypeGroupLayer"
+                                       Url="@AuburnElectricUrl"
+                                       Title="My Subtype Group"
+                                       ListMode="ListMode.Hide"
+                                       Opacity="0.5"
+                                       Visible="false" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        Assert.IsNotNull(subtypeGroupLayer);
+        // Assert against the live esri.layers.SubtypeGroupLayer, not the C# getters, so that a
+        // serialization regression (ProLayer base properties never reaching JS) is caught.
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [subtypeGroupLayer.Id, "declaredClass", "esri.layers.SubtypeGroupLayer"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [subtypeGroupLayer.Id, "title", "My Subtype Group"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [subtypeGroupLayer.Id, "listMode", "hide"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [subtypeGroupLayer.Id, "opacity", 0.5]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [subtypeGroupLayer.Id, "visible", false]);
+    }
+}

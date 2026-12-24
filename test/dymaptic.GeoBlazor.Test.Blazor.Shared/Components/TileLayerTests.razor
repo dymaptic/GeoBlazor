@@ -1,0 +1,79 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@* ReSharper disable once InconsistentNaming *@
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanRenderTileLayerWithPortalIdAndSublayers(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        TileLayer? layer = null;
+        
+        AddMapRenderFragment(
+            @<MapView class="map-view"
+                      OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <TileLayer @ref="layer" Title="World Imagery">
+                        <PortalItem PortalItemId="10df2279f9684e4a9f6a7f08febac2a9" />
+                    </TileLayer>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<TileLayer>();
+        Assert.IsInstanceOfType<TileLayer>(createEvent.Layer);
+        TileLayer createdLayer = (TileLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+        Sublayer firstSublayer = layer!.Sublayers![0];
+        await firstSublayer.SetPopupEnabled(false);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [firstSublayer.Id, "popupEnabled", false]);
+        
+        Assert.IsTrue(layer!.Sublayers!.Count > 0);
+        Assert.IsTrue(layer.AllSublayers!.Count > 0);
+        await AssertJavaScript("assertLayerExists", args: "tile");
+    }
+    
+    [TestMethod]
+    public async Task TestCanRenderTileLayerWithUrlAndNestedSublayers(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        TileLayer? layer = null;
+        
+        AddMapRenderFragment(
+            @<MapView class="map-view"
+                      OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <TileLayer @ref="layer" Title="Encroachments" 
+                               Url="@($"{NavigationManager.BaseUri}fixtures/nested-sublayer/MapServer")" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<TileLayer>();
+        Assert.IsInstanceOfType<TileLayer>(createEvent.Layer);
+        TileLayer createdLayer = (TileLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+        IReadOnlyList<Sublayer> rootSublayers = layer!.Sublayers!;
+        Assert.HasCount(1, rootSublayers);
+        Sublayer parentSublayer = rootSublayers[0];
+        Assert.AreEqual(0, parentSublayer.SublayerId);
+        Assert.AreEqual("Fixture parent", parentSublayer.Title);
+        IReadOnlyList<Sublayer> childSublayers = parentSublayer.Sublayers!;
+        Assert.HasCount(1, childSublayers);
+        Sublayer childSublayer = childSublayers[0];
+        Assert.AreEqual(1, childSublayer.SublayerId);
+        Assert.AreEqual("Fixture child", childSublayer.Title);
+        Assert.AreEqual(2, layer.AllSublayers!.Count);
+        await childSublayer.SetPopupEnabled(false);
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [childSublayer.Id, "popupEnabled", false]);
+
+        await AssertJavaScript("assertLayerExists", args: "tile");
+    }
+}

@@ -1,0 +1,44 @@
+﻿{
+  "compilerOptions": {
+    "noImplicitAny": false,
+    "noEmit": true,
+    "removeComments": false,
+    "outDir": "wwwroot/js",
+    "esModuleInterop": true,
+    "lib": [
+      "ESNext",
+      "DOM",
+      // DOM alone declares the DOM collection types without their iterator, so a spread or a
+      // `for...of` over a NodeList is TS2488. The package's generated code spreads a
+      // `querySelectorAll` result, so the iterable half of the same definitions is part of the
+      // environment it targets.
+      "DOM.Iterable"
+    ],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+    "sourceMap": true,
+    "strict": true,
+    "target": "ES2023",
+    "paths": {
+      "@arcgis/*": [
+        "./node_modules/@arcgis/*"
+      ],
+      "@esri/*": [
+        "./node_modules/@esri/*"
+      ]
+    },
+    "allowSyntheticDefaultImports": true,
+    // The __tests__ files run through `node --test` with type stripping, which resolves a relative
+    // import only when the specifier carries the .ts extension. noEmit is on, so allowing the
+    // extension costs nothing at build time.
+    "allowImportingTsExtensions": true,
+    "allowJs": true
+  },
+  "include": [
+    "Scripts/**/*"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

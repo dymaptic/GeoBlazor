@@ -5,7 +5,7 @@
 # hook runs the same scanner for fast feedback; this workflow is what branch protection enforces,
 # because a hook yields to --no-verify.
 #
-# Two properties are deliberate:
+# Three properties are deliberate:
 #
 #   1. This job never short-circuits. A required check that decides not to run does not report, and a
 #      pull request whose required check never reports cannot merge. So there is no path filter, no
@@ -16,14 +16,16 @@
 #   2. History is fetched in full. The scanner walks every commit, tree, and blob newly reachable
 #      from the public base, so a file that was committed and later deleted is still caught. That is
 #      the irreversible case.
+#   3. The scanner's own rules run first, against throwaway repositories. A rule that silently stops
+#      firing would leave this check green while it missed the thing it exists to refuse.
 
 name: Public Publish Gate
 
 on:
   pull_request:
-    branches: [ main ]
+    branches: [ main, develop, v5.0 ]
   push:
-    branches: [ main ]
+    branches: [ main, develop ]
   workflow_dispatch:
     inputs:
       range:
@@ -48,9 +50,13 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Test the gate's rules
+        run: bash build-tools/privacy/public-leak-gate.tests.sh
+
       - name: Run the public leak gate
         env:
           EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           PUSH_BEFORE_SHA: ${{ github.event.before }}
@@ -62,8 +68,14 @@ jobs:
 
           case "$EVENT_NAME" in
             pull_request)
-              # The PR's own commits, against the public base it targets.
-              "$gate" --range "$PR_BASE_SHA..$PR_HEAD_SHA"
+              if [ "$PR_BASE_REF" = "v5.0" ]; then
+                # v5.0 carries private history that is never published, so scan only the tree the PR
+                # would publish, not its commits against that history.
+                "$gate" --tree "$PR_HEAD_SHA"
+              else
+                # main and develop are public: scan the PR's own commits against the public base it targets.
+                "$gate" --range "$PR_BASE_SHA..$PR_HEAD_SHA"
+              fi
               ;;
             push)
               if [ "$PUSH_BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then

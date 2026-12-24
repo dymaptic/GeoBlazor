@@ -1,0 +1,145 @@
+@using dymaptic.GeoBlazor.Components.Logic
+@using dymaptic.GeoBlazor.Results
+@inherits TestRunnerBase
+@attribute [TestCategory(nameof(LogicComponent))]
+@attribute [TestCategory(nameof(LogicComponent))]
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [Inject]
+    public required PopupTemplateGenerator PopupTemplateGenerator { get; set; }
+
+    [TestMethod]
+    public async Task TestGetTemplatesFromLayerWithRenderer(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+
+        // Create a layer with a UniqueValueRenderer that references data values
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                                     </Basemap>
+                                     <FeatureLayer @ref="layer"
+                                                   Url="https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Census_Populated_Places/FeatureServer/0" />
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+
+        // UniqueValueInfo is a record in the 5.x model rather than a component, so the renderer is built in
+        // code instead of by nesting <UniqueValueInfo> elements.
+        await layer.SetRenderer(BuildCityTownRenderer());
+
+        // Get suggested popup templates based on the renderer
+        PopupTemplateResults result = await PopupTemplateGenerator.GetTemplates(layer);
+
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(result.PrimaryTemplate);
+
+        Assert.IsInstanceOfType<TextContent>(result.PrimaryTemplate.Value.Content!.Contents![0],
+                "Expected TextContent for primary template.");
+
+        Assert.AreEqual("Populated Place Class is {CLASS} here.",
+                ((TextContent)result.PrimaryTemplate.Value.Content!.Contents![0]).Text,
+                "Expected primary template text to match renderer field.");
+    }
+
+    [TestMethod]
+    public async Task TestGetTemplatesWithNullRenderer(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+
+        // Create a layer with a simple renderer
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                                     </Basemap>
+                                     <FeatureLayer @ref="layer"
+                                                   Url="https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Census_Populated_Places/FeatureServer/0">
+                                         <SimpleRenderer>
+                                             <SimpleMarkerSymbol Color="new MapColor(255, 0, 0)" Size="8"/>
+                                         </SimpleRenderer>
+                                     </FeatureLayer>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+
+        // Get templates - pass null for renderer to use layer's existing renderer
+        PopupTemplateResults result = await PopupTemplateGenerator.GetTemplates(layer, null);
+
+        Assert.IsNotNull(result);
+        // The generator suggests one content per popup section in the order ArcGIS returns them: fields first,
+        // then attachments. The failure message names every content type, because when this ordering slips the
+        // message is otherwise just "expected FieldsContent, got AttachmentsContent".
+        Assert.IsInstanceOfType<FieldsContent>(result.PrimaryTemplate.Value.Content!.Contents![0],
+            $"Contents: {string.Join(", ", result.PrimaryTemplate.Value.Content!.Contents!.Select(c => c.GetType().Name))}");
+        Assert.IsInstanceOfType<AttachmentsContent>(result.PrimaryTemplate.Value.Content!.Contents![1],
+            $"Contents: {string.Join(", ", result.PrimaryTemplate.Value.Content!.Contents!.Select(c => c.GetType().Name))}");
+        Assert.AreEqual(12, result.PrimaryTemplate.Value.FieldInfos?.Count);
+        // ArcGIS 5.x declares `PopupTemplate.title` as `PopupTemplateTitle` — `string | Promise<string> |
+        // (event) => string`, so it can no longer be compared to a string directly; the resolved arm's
+        // text is what the generator produced.
+        Assert.AreEqual("USA Census Populated Places: {NAME}", result.PrimaryTemplate.Value.Title?.Text);
+    }
+
+    [TestMethod]
+    public async Task TestGetClusterTemplates(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+
+        // Create a layer with a UniqueValueRenderer for cluster template generation
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                                     </Basemap>
+                                     <FeatureLayer @ref="layer"
+                                                   Url="https://services.arcgis.com/P3ePLMYs2RVChkJx/arcgis/rest/services/USA_Census_Populated_Places/FeatureServer/0" />
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+
+        await layer.SetRenderer(BuildCityTownRenderer());
+
+        // Get cluster popup templates
+        PopupTemplateResults result = await PopupTemplateGenerator.GetClusterTemplates(layer);
+
+        Assert.IsNotNull(result);
+        Assert.IsInstanceOfType<TextContent>(result.PrimaryTemplate.Value.Content!.Contents![0]);
+
+        Assert.AreEqual("This cluster represents <b>{cluster_count}</b> features.",
+                ((TextContent)result.PrimaryTemplate.Value.Content!.Contents![0]).Text);
+    }
+
+    /// <summary>
+    ///     Builds the renderer the two tests below share. `UniqueValueInfo` is a record in the 5.x model, so a
+    ///     renderer can no longer be built by nesting `&lt;UniqueValueInfo&gt;` elements as the markup did before.
+    /// </summary>
+    private static UniqueValueRenderer BuildCityTownRenderer()
+    {
+        return new UniqueValueRenderer(field: "CLASS",
+            uniqueValueInfos:
+            [
+                new UniqueValueInfo(Value: "city",
+                    Label: "City",
+                    Symbol: new SimpleMarkerSymbol(color: new MapColor(255, 0, 0), size: 10)),
+                new UniqueValueInfo(Value: "town",
+                    Label: "Town",
+                    Symbol: new SimpleMarkerSymbol(color: new MapColor(0, 0, 255), size: 8))
+            ]);
+    }
+
+}

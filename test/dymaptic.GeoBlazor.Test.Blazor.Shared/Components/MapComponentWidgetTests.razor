@@ -1,0 +1,481 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestHomeWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget Position="OverlayPosition.TopRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-home");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-home", "top-right"]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentInsideMapContainer", args: "arcgis-home");
+    }
+
+    [TestMethod]
+    public async Task TestLegendWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <LegendWidget Position="OverlayPosition.BottomLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-legend");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-legend", "bottom-left"]);
+    }
+
+    [TestMethod]
+    public async Task TestSearchWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <SearchWidget Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-search");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-search", "top-left"]);
+    }
+
+    [TestMethod]
+    public async Task TestZoomWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <ZoomWidget Position="OverlayPosition.BottomRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-zoom");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-zoom", "bottom-right"]);
+    }
+
+    [TestMethod]
+    public async Task TestCompassWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <CompassWidget Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-compass");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-compass", "top-left"]);
+    }
+
+    [TestMethod]
+    public async Task TestScaleBarWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <ScaleBarWidget Position="OverlayPosition.BottomLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-scale-bar");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-scale-bar", "bottom-left"]);
+    }
+
+    [TestMethod]
+    public async Task TestWidgetWithIconAttribute(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget Icon="custom-icon" Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentAttribute",
+            args: ["arcgis-home", "icon", "custom-icon"]);
+    }
+
+    [TestMethod]
+    public async Task TestWidgetWithLabelAttribute(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <LegendWidget Label="My Legend" Position="OverlayPosition.BottomRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentAttribute",
+            args: ["arcgis-legend", "label", "My Legend"]);
+    }
+
+    [TestMethod]
+    public async Task TestWidgetWithNullPositionHasNoSlot(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-home");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentAttributeAbsent",
+            args: ["arcgis-home", "slot"]);
+    }
+
+    [TestMethod]
+    public async Task TestMultipleWebComponentWidgets(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget Position="OverlayPosition.TopLeft" />
+                <LegendWidget Position="OverlayPosition.BottomLeft" />
+                <SearchWidget Position="OverlayPosition.TopRight" />
+                <CompassWidget Position="OverlayPosition.TopLeft" />
+                <ScaleBarWidget Position="OverlayPosition.BottomLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-home");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-legend");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-search");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-compass");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-scale-bar");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentCount", args: ["arcgis-home", 1]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentCount", args: ["arcgis-legend", 1]);
+    }
+
+    [TestMethod]
+    public async Task TestHomeWidgetSetVisibilityHidesAndShowsElement(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" Position="OverlayPosition.TopRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+
+        await homeWidget!.SetVisibility(false);
+        // The element is what the user sees for a web component widget, so the assert reads the element's rendered
+        // state rather than the widget's own Visible flag.
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentHidden", args: "arcgis-home");
+        Assert.IsFalse(await homeWidget.GetVisible(),
+            "HomeWidget.GetVisible() still reports visible after SetVisibility(false).");
+
+        await homeWidget.SetVisibility(true);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+        Assert.IsTrue(await homeWidget.GetVisible(),
+            "HomeWidget.GetVisible() still reports hidden after SetVisibility(true).");
+    }
+
+    [TestMethod]
+    public async Task TestLegendWidgetSetVisibilityHidesAndShowsElement(Action renderHandler)
+    {
+        LegendWidget? legendWidget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <LegendWidget @ref="legendWidget" Position="OverlayPosition.BottomLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-legend");
+
+        // The second widget tag keeps the element path honest for more than the home button, whose own UI is a
+        // single button; the legend renders a list, so hiding it exercises an element that has real content of
+        // its own rather than a wrapper around one control.
+        await legendWidget!.SetVisibility(false);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentHidden", args: "arcgis-legend");
+
+        await legendWidget.SetVisibility(true);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-legend");
+    }
+
+    [TestMethod]
+    public async Task TestWidgetStartingHiddenIsShownBySetVisibility(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" Position="OverlayPosition.TopRight" Visible="false" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(homeWidget);
+        // A widget that starts hidden is hidden during its own build, through the same element display the
+        // SetVisibility path uses. Showing it again proves that path restores what it cleared, rather than only
+        // ever being able to hide.
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentHidden", args: "arcgis-home");
+        Assert.IsFalse(await homeWidget!.GetVisible(),
+            "HomeWidget.GetVisible() reports visible for a widget rendered with Visible=\"false\".");
+
+        await homeWidget.SetVisibility(true);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+        Assert.IsTrue(await homeWidget.GetVisible(),
+            "HomeWidget.GetVisible() still reports hidden after SetVisibility(true).");
+    }
+
+    [TestMethod]
+    public async Task TestHomeWidgetWaiterFollowsRepeatedSetVisibility(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+        int waiterInvocations = 0;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // The expression the reactive-utils sample registers. A web component widget element declares no
+        // reactive `visible`, so this waiter follows the visibility GeoBlazor itself manages for the element.
+        await homeWidget!.AddReactiveWaiter("widget?.visible", () => Interlocked.Increment(ref waiterInvocations),
+            "widget");
+
+        // Registered with initial: false while the widget is on screen, so registering must not report the widget
+        // as newly visible.
+        await Task.Delay(500);
+        Assert.AreEqual(0, Volatile.Read(ref waiterInvocations),
+            "A waiter registered with initial: false reported an already-visible widget.");
+
+        for (int cycle = 1; cycle <= 3; cycle++)
+        {
+            await homeWidget.SetVisibility(false);
+            await AssertJavaScript("mapComponentWidgetAsserts.assertComponentHidden", args: "arcgis-home");
+
+            await homeWidget.SetVisibility(true);
+            await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+
+            bool fired = await WaitForInvocations(() => Volatile.Read(ref waiterInvocations), cycle);
+            Assert.IsTrue(fired, $"The widget?.visible waiter did not fire on hide/show cycle {cycle}.");
+            Assert.AreEqual(cycle, Volatile.Read(ref waiterInvocations),
+                $"The widget?.visible waiter reported {Volatile.Read(ref waiterInvocations)} arrivals after "
+                + $"{cycle} hide/show cycles.");
+        }
+
+        // RemoveReactiveWaiter drives the handle the element path returns, which is not a reactiveUtils handle but
+        // has to answer the same `remove` call. A removed waiter must go quiet.
+        await homeWidget.RemoveReactiveWaiter("widget?.visible");
+        await homeWidget.SetVisibility(false);
+        await homeWidget.SetVisibility(true);
+        await Task.Delay(1000);
+        Assert.AreEqual(3, Volatile.Read(ref waiterInvocations),
+            "A removed widget?.visible waiter still reported the widget as visible.");
+    }
+
+    [TestMethod]
+    public async Task TestHomeWidgetWaiterWithInitialReportsAlreadyVisibleWidget(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+        int onceInvocations = 0;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // initial: true reports a widget that is already on screen, and once: true keeps it from reporting the next
+        // hide/show cycle after that.
+        await homeWidget!.AddReactiveWaiter("widget?.visible",
+            () => Interlocked.Increment(ref onceInvocations), "widget", once: true, initial: true);
+
+        // The handler crosses back on a requestAnimationFrame, so give it frames to arrive.
+        bool reported = await WaitForInvocations(() => Volatile.Read(ref onceInvocations), 1);
+        Assert.IsTrue(reported, "A waiter registered with initial: true did not report an already-visible widget.");
+
+        await homeWidget.SetVisibility(false);
+        await homeWidget.SetVisibility(true);
+        await Task.Delay(1000);
+        Assert.AreEqual(1, Volatile.Read(ref onceInvocations),
+            "A waiter registered with once: true reported the widget a second time.");
+    }
+
+    [TestMethod]
+    public async Task TestElementWaiterWithoutVisibleKeepsReactiveUtilsPath(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+
+        // An expression on the element that reads something other than `visible` still tracks that member's
+        // Accessor, so it must not be routed to the visibility path. That path installs the `visible` property;
+        // its absence is what proves the element branch was left alone.
+        await homeWidget!.AddReactiveWaiter("widget?.view", () => { }, "widget");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentHasNoOwnVisible", args: "arcgis-home");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentVisible", args: "arcgis-home");
+    }
+
+    [TestMethod]
+    public async Task TestWaiterOnAccessorObjectStillUsesReactiveUtils(Action renderHandler)
+    {
+        MapView? mapView = null;
+        TaskCompletionSource zoomWaiterFired = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // A view is an ArcGIS Accessor with a real `zoom`, so this waiter must keep going through reactiveUtils.
+        // The element tag and the missing `visible` each keep it off the element path: this test catches a
+        // classifier that stopped checking either one, which is why it stays on the plain Accessor case.
+        await mapView!.AddReactiveWaiter("view?.zoom", () => zoomWaiterFired.TrySetResult(), "view");
+        await mapView.ZoomIn();
+
+        Task completed = await Task.WhenAny(zoomWaiterFired.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.AreSame(zoomWaiterFired.Task, completed, "The view?.zoom waiter never fired after ZoomIn().");
+    }
+
+    private static async Task<bool> WaitForInvocations(Func<int> readCount, int expected)
+    {
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            if (readCount() >= expected)
+            {
+                return true;
+            }
+
+            await Task.Delay(100);
+        }
+
+        return false;
+    }
+
+    [TestMethod]
+    public async Task TestBasemapGalleryWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <BasemapGalleryWidget Position="OverlayPosition.TopRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-basemap-gallery");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot",
+            args: ["arcgis-basemap-gallery", "top-right"]);
+    }
+
+    [TestMethod]
+    public async Task TestLocateWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <LocateWidget Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-locate");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot", args: ["arcgis-locate", "top-left"]);
+    }
+}

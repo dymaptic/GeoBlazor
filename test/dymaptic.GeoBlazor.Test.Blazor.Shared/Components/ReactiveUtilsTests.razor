@@ -1,0 +1,63 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [TestMethod]
+    public async Task TestCanDetectAddBookmarkEvent(Action renderHandler)
+    {
+        BookmarksWidget? widget = null;
+        int handlerInvocations = 0;
+        // The handler reads the bookmarks back before it reports, which is a further round trip to JavaScript, so
+        // it can finish after a fixed delay does. Wait for it instead of guessing how long it takes.
+        TaskCompletionSource addHandlerInvoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task Register()
+        {
+            await widget!.AddReactiveListener<object>("bookmarks.after-add",
+                async _ =>
+                {
+                    Interlocked.Increment(ref handlerInvocations);
+                    IReadOnlyList<Bookmark> bookmarks = await widget!.GetBookmarks() ?? [];
+                    Console.WriteLine("Bookmarks changed:");
+                    Console.WriteLine(string.Join(", ", bookmarks.Select(b => b.Name)));
+                    addHandlerInvoked.TrySetResult();
+                });
+            Console.WriteLine("AddBookmark event handler registered.");
+        }
+
+        async Task OnViewRendered()
+        {
+            // Twice on purpose, to pin the rule without depending on how many times this callback happens to
+            // fire: registering the same event name again must replace the earlier JavaScript listener. If it
+            // leaves it running, one add-bookmark event calls the handler twice.
+            await Register();
+            await Register();
+            renderHandler();
+        }
+        
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="OnViewRendered">);
+                <WebMap>
+                    <PortalItem PortalItemId="70b726074af04a7e9839d8a07f64c039"/>
+                </WebMap>
+                <BookmarksWidget @ref="widget" Position="OverlayPosition.TopRight" ShowAddBookmarkButton="true" />
+            </MapView>);
+        
+        await WaitForMapToRender();
+        await AssertJavaScript("reactiveUtils.clickOnAddBookmarkButton");
+        Task completed = await Task.WhenAny(addHandlerInvoked.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        Assert.AreSame(addHandlerInvoked.Task, completed, "AddBookmark event handler was not invoked.");
+
+        // OnViewRendered fires once per render settle, so in a real app this listener is registered several
+        // times during a run. Registering the same event again must replace the earlier listener rather than
+        // leave it in place: an orphaned listener keeps its own dotNetRef and invokes the same handler, so the
+        // handler runs once per registration instead of once per event. Give any leftover listener the frames
+        // it needs to fire before counting.
+        await Task.Delay(2000);
+        Assert.AreEqual(1, Volatile.Read(ref handlerInvocations),
+            "The add-bookmark listener must be registered once, so one add-bookmark event calls the handler once.");
+    }
+}

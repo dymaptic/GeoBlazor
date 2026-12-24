@@ -1,0 +1,324 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // One test method per public ArcGIS Online web map, deliberately. The Playwright harness gives a test
+    // 90 s after the page load to show "Passed: 1", and ten maps loaded one after another in a single test
+    // closed that window after about two of them in the Server render mode. Splitting gives every map its
+    // own window, and a failure names the portal item instead of naming nothing.
+    //
+    // CI keeps the shortening the loop used to do with an environment check, by attribute instead: every
+    // map after the first is [CICondition(ConditionMode.Exclude)], so a CI run loads the one map it always
+    // loaded, and an unattended local run loads all ten.
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_4cf31bd86c6e44778bee1c990458dd8b(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "4cf31bd86c6e44778bee1c990458dd8b");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_7dd7a8d81a38489da869b61c7e2eddd6(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "7dd7a8d81a38489da869b61c7e2eddd6");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_da21867d21994cb3bcf472d09455de69(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "da21867d21994cb3bcf472d09455de69");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_5fa568ba43af4b999ff3e7b8e98d6045(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "5fa568ba43af4b999ff3e7b8e98d6045");
+    }
+
+    // The list this replaces named the same portal item twice, so it stays loaded twice rather than
+    // dropped; nothing else about it differs from the test above.
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_5fa568ba43af4b999ff3e7b8e98d6045_Repeat(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "5fa568ba43af4b999ff3e7b8e98d6045");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_1e39688ae6ce4197b88d5a9e98547ad0(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "1e39688ae6ce4197b88d5a9e98547ad0");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_a847f1f4cfa34cb487f6b17f151b9362(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "a847f1f4cfa34cb487f6b17f151b9362");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_8d493c99bb624b489e2785c0e323585b(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "8d493c99bb624b489e2785c0e323585b");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_08355b47bd3543c586a3906536181855(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "08355b47bd3543c586a3906536181855");
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestMethod]
+    public async Task TestPublicAgoWebMap_1717b19de68f49029345b54e9e90be46(Action renderHandler)
+    {
+        await RunPublicAgoWebMap(renderHandler, "1717b19de68f49029345b54e9e90be46");
+    }
+
+    /// <summary>
+    ///     Loads one public ArcGIS Online web map and waits for it to render.
+    /// </summary>
+    /// <remarks>
+    ///     The runner keys every one of its tracking collections by the calling test method's name, so
+    ///     <paramref name="methodName" /> has to arrive through <see cref="CallerMemberNameAttribute" />.
+    ///     Defaulting it to this helper's own name instead would leave the render handler and the waiter
+    ///     watching different keys, and the waiter would run out its timeout.
+    /// </remarks>
+    private async Task RunPublicAgoWebMap(Action renderHandler, string portalItemId,
+        [CallerMemberName] string methodName = "")
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <WebMap>
+                    <PortalItem PortalItemId="@portalItemId" />
+                </WebMap>
+            </MapView>, methodName);
+        await WaitForMapToRender(methodName);
+        await CleanupTest(methodName);
+    }
+
+    [CICondition(ConditionMode.Exclude)]
+    [TestCategory("AutomationExclude")]
+    [TestMethod]
+    public async Task TestDymapticAgoWebMaps(Action renderHandler)
+    {
+        // shorten list for CI
+        string[] dymapticAgoPortalItemIds = IsCI
+            ? ["4cf31bd86c6e44778bee1c990458dd8b"]
+            : _dymapticAgoPortalItemIds;
+
+        foreach (string portalItemId in dymapticAgoPortalItemIds)
+        {
+            AddMapRenderFragment(
+                @<MapView class="map-view" OnViewRendered="renderHandler">
+                    <WebMap>
+                        <PortalItem PortalItemId="@portalItemId" />
+                    </WebMap>
+                </MapView>);
+            await WaitForMapToRender();
+            await CleanupTest(nameof(TestDymapticAgoWebMaps));
+        }
+    }
+    
+    [CICondition(ConditionMode.Exclude)]
+    [TestCategory("AutomationExclude")]
+    [TestMethod]
+    public async Task TestDymapticEnterpriseWebMaps(Action renderHandler)
+    {
+        // shorten list for CI
+        string[] dymapticEnterprisePortalItemIds = IsCI
+            ? ["4cf31bd86c6e44778bee1c990458dd8b"]
+            : _dymapticEnterprisePortalItemIds;
+
+        foreach (string portalItemId in dymapticEnterprisePortalItemIds)
+        {
+            AddMapRenderFragment(
+                @<MapView class="map-view" OnViewRendered="renderHandler">
+                    <WebMap>
+                        <PortalItem PortalItemId="@portalItemId">
+                            <Portal Url="https://arcgis.dymaptic.com/portal" />
+                        </PortalItem>
+                    </WebMap>
+                </MapView>);
+            await WaitForMapToRender();
+            await CleanupTest(nameof(TestDymapticEnterpriseWebMaps));
+        }
+    }
+
+    [TestMethod]
+    public async Task TestPublicWebMapThatDoesNotWantApiKeyForLayer(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <WebMap>
+                    <PortalItem PortalItemId="96c74962b8cf44b6b8137db9660a32da"
+                                ExcludeApiKey="true" />
+                </WebMap>
+            </MapView>);
+        await WaitForMapToRender();
+        await CleanupTest(nameof(TestPublicWebMapThatDoesNotWantApiKeyForLayer));
+        
+        // verify that the token is re-added
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisCommunity" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        await AssertJavaScript("assertApiKeyAdded");
+    }
+    
+    [TestMethod]
+    public async Task TestCanSetDefinitionExpressionOnSublayerOfWebmap(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreatedHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreatedHandler">
+                <WebMap>
+                    <PortalItem PortalItemId="b904055866774ff8a8d698e754962536" />
+                </WebMap>
+            </MapView>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Sublayer? cities = createdLayer.Sublayers!.FirstOrDefault(l => l.Title == "Cities");
+        Assert.IsNotNull(cities);
+        await cities.SetDefinitionExpression("POP2000 > 1000000");
+        await AssertJavaScript("assertObjectHasPropertyWithValue", args: [cities.Id, "definitionExpression", "POP2000 > 1000000"]);
+    }
+    
+    [TestMethod]
+    public async Task TestCanSetRotationOfWebmap(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreateHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" 
+                      OnViewRendered="renderHandler" 
+                      OnViewLayerviewCreate="layerViewCreateHandler"
+                      Rotation="90">
+                <WebMap>
+                    <PortalItem PortalItemId="8054e038927a48419ee0dddb86006ad6" />
+                </WebMap>
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        double? rotation = await view!.GetRotation();
+        Assert.AreEqual(90, rotation);
+        await view.Refresh();
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        rotation = await view.GetRotation();
+        Assert.AreEqual(90, rotation);
+    }
+    
+    [TestMethod]
+    public async Task TestRotatedWebmapMaintainsRotation(Action renderHandler)
+    {
+        MapView? view = null;
+        async Task ClickHandler(ClickEvent clickEvent)
+        {
+            await view!.GoTo(new Graphic(geometry: clickEvent.MapPoint));
+        }
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" 
+                      OnViewRendered="renderHandler"
+                      OnViewClick="ClickHandler">
+                <WebMap>
+                    <PortalItem PortalItemId="3fad7b3f552740f3a6125e2cfb11c60a">
+                        <Portal Url="https://arcgis.dymaptic.com/portal"/>
+                    </PortalItem>
+                </WebMap>
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        double? rotation = await view!.GetRotation();
+        Assert.AreEqual(227, rotation);
+        await AssertJavaScript("clickOnMap");
+        await Task.Delay(1000); // wait for the click to be processed
+        // after the click, the map should still be rotated
+        rotation = await view.GetRotation();
+        Assert.AreEqual(227, rotation);
+    }
+
+    // Regression coverage for geoBlazor.getOrBuildJsComponent: handing an already-registered
+    // component back across interop (here, a live layer passed to WebMap.Add/WebMap.Remove) must reuse
+    // the tracked JS instance. Rebuilding it left the map holding an untracked duplicate.
+    [TestMethod]
+    public async Task TestPassingRegisteredLayerToWebMapReusesJsInstance(Action renderHandler)
+    {
+        WebMap? webMap = null;
+        FeatureLayer? layer = null;
+
+        var graphics = new List<Graphic>
+        {
+            new(
+                new Point(0, 0),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 1 })
+            ),
+            new(
+                new Point(1, 1),
+                attributes: new AttributesDictionary(new Dictionary<string, object?> { ["OBJECTID"] = 2 })
+            )
+        };
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <WebMap @ref="webMap">
+                    <PortalItem PortalItemId="4cf31bd86c6e44778bee1c990458dd8b" />
+                    <FeatureLayer @ref="layer"
+                                  Source="graphics"
+                                  OutFields="@(["*"])"
+                                  SpatialReference="SpatialReference.Wgs84"
+                                  GeometryType="FeatureGeometryType.Point"
+                                  ObjectIdField="OBJECTID" />
+                </WebMap>
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        Assert.IsNotNull(webMap);
+        Assert.IsNotNull(layer);
+
+        await AssertJavaScript("webMapLayerIdentityAsserts.snapshotMapLayers", args: [layer.Id]);
+
+        // Re-adding the same already-registered layer must reuse the live instance (ArcGIS treats it as a
+        // reorder), not append a freshly built duplicate.
+        await webMap.Add(layer);
+        await AssertJavaScript("webMapLayerIdentityAsserts.assertLayersUnchanged", args: [layer.Id]);
+
+        // Remove has the same builder call, so it must act on the live instance too.
+        await webMap.Remove(layer);
+        await AssertJavaScript("webMapLayerIdentityAsserts.assertLayerRemoved", args: [layer.Id]);
+
+        await webMap.Add(layer);
+        await AssertJavaScript("webMapLayerIdentityAsserts.assertLayersUnchanged", args: [layer.Id]);
+    }
+
+    private readonly string[] _dymapticAgoPortalItemIds =
+    [
+        "54d44bf1f0554a3897cdb35e5673642f",
+        "6467a9f4a97148d1a263805e810c72cd",
+        "015e1818217948159427c51f19abcba5",
+        "f64b6844e4024cd59d2b638d7780bef6",
+        "0bb2f6b0c4704b5bb27b89527a66e2ad"
+    ];
+
+    // TODO: AndesMap (a9a9190bf26c4ecdae4b057cdbfc4000) removed - its Hosted/Test_Hosted_Feature_layer service was deleted from the enterprise server. Add a purpose-built fixture webmap to restore multi-map coverage.
+    private readonly string[] _dymapticEnterprisePortalItemIds =
+    [
+        "95ac5f8269c44e378fb7ca62e17133c2"
+    ];
+}

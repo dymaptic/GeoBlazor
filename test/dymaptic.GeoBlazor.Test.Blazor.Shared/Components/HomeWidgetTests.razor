@@ -1,0 +1,62 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestHomeWidgetRendersAsWebComponent(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget Position="OverlayPosition.TopRight" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-home");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot",
+            args: ["arcgis-home", "top-right"]);
+    }
+
+    [TestMethod]
+    public async Task TestHomeWidgetOnGoFiresWhenGoIsCalled(Action renderHandler)
+    {
+        HomeWidget? homeWidget = null;
+        bool goFired = false;
+
+        void OnGoHandler()
+        {
+            goFired = true;
+        }
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <HomeWidget @ref="homeWidget" OnGo="OnGoHandler" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // The arcgisGo listener is attached when the widget is built, which can trail the view's
+        // first render. Retry the trigger until the handler runs instead of firing it once.
+        int tries = 100;
+        while (!goFired && tries-- > 0)
+        {
+            await homeWidget!.Go();
+            await Task.Delay(100);
+        }
+
+        Assert.IsTrue(goFired, "HomeWidget.OnGo did not fire after Go() was called.");
+    }
+}

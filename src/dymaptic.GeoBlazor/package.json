@@ -1,0 +1,38 @@
+{
+  "name": "GeoBlazorCore",
+  "description": "https://www.geoblazor.com",
+  "main": "geoBlazor.js",
+  "type": "module",
+  "scripts": {
+    "debugBuild": "node ./esBuild.js --debug",
+    "releaseBuild": "node ./esBuild.js --release",
+    "lint": "eslint ./Scripts",
+    "test": "node --test \"Scripts/__tests__/*.test.ts\""
+  },
+  "keywords": [],
+  "author": "dymaptic",
+  "license": "MIT",
+  "dependencies": {
+    "@arcgis/common-components": "5.1.17",
+    "@arcgis/core": "5.1.17",
+    "@arcgis/map-components": "5.1.17",
+    "@esri/arcgis-rest-demographics": "4.0.3",
+    "@esri/calcite-components": "5.1.2",
+    "esbuild": "0.28.1",
+    "esbuild-clean-plugin": "^2.0.0",
+    "leaflet": "1.9.4",
+    "ol": "^10.9.0",
+    "protobufjs": "7.6.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "9.39.2",
+    "@stylistic/eslint-plugin": "^5.10.0",
+    "@types/leaflet": "^1.9.21",
+    "@types/node": "^24.10.2",
+    "eslint": "10.16.0",
+    "eslint-plugin-sonarjs": "^4.1.0",
+    "globals": "^16.5.0",
+    "process": "^0.11.10",
+    "typescript-eslint": "^8.61.0"
+  }
+}

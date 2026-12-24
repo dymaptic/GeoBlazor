@@ -7,3 +7,7 @@
 # Force LF for other common script/config files used in containers
 Dockerfile text eol=lf
 *.dockerfile text eol=lf
+
+# Redistributed third-party licenses must reach the NuGet package byte-identical to the upstream
+# license file, so git must not touch their line endings
+src/dymaptic.GeoBlazor/ThirdPartyNotices/** -text

@@ -1,0 +1,6 @@
+namespace dymaptic.GeoBlazor.Components;
+
+public partial class SearchLayerField
+{
+    // Add custom code to this file to override generated code
+}

@@ -7,6 +7,138 @@ namespace Utilities;
 
 public static partial class ProcessRunner
 {
+    /// <summary>
+    ///     Resolves an executable the same way the process-start path does, so a failure can report whether the
+    ///     name is findable on PATH at all. Returns the first match, or null when PATH holds none.
+    /// </summary>
+    private static string? ResolveExecutableOnPath(string fileName)
+    {
+        if (fileName.Contains(Path.DirectorySeparatorChar) || fileName.Contains('/'))
+        {
+            return File.Exists(fileName) ? fileName : null;
+        }
+
+        string[] extensions = [string.Empty, ".exe"];
+
+        foreach (string rawPath in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty)
+                     .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            string directory = rawPath.Trim().Trim('"');
+            if (directory.Length == 0)
+            {
+                continue;
+            }
+
+            foreach (string extension in extensions)
+            {
+                try
+                {
+                    string candidate = Path.Combine(directory, fileName + extension);
+                    if (File.Exists(candidate))
+                    {
+                        return candidate;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    // a malformed PATH entry is not the executable we are looking for
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Resolves a bare executable name to a full path, falling back to well-known install locations when PATH
+    ///     cannot answer. A host process can inherit a PATH that omits these directories entirely (an agent or
+    ///     CI shell that trims PATH leaves a child with a handful of entries), and every bare-name spawn then fails
+    ///     with Win32 error 2 before the child is created. Since this tool only ever spawns PowerShell and the .NET
+    ///     host, absolute fallbacks are enough to make it independent of the caller's PATH.
+    /// </summary>
+    private static string ResolveExecutable(string fileName)
+    {
+        if (ResolveExecutableOnPath(fileName) is { } onPath)
+        {
+            return onPath;
+        }
+
+        IEnumerable<string> candidates = Path.GetFileNameWithoutExtension(fileName).ToLowerInvariant() switch
+        {
+            "pwsh" or "powershell" =>
+            [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "PowerShell", "7", "pwsh.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Microsoft", "WindowsApps", "pwsh.exe"),
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                    ".dotnet", "tools", "pwsh.exe"),
+                Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe")
+            ],
+            "dotnet" =>
+            [
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    "dotnet", "dotnet.exe"),
+                Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT") ?? string.Empty, "dotnet.exe"),
+                Path.Combine(Environment.GetEnvironmentVariable("DOTNET_ROOT(x86)") ?? string.Empty,
+                    "dotnet.exe")
+            ],
+            _ => []
+        };
+
+        foreach (string candidate in candidates.Where(c => !string.IsNullOrWhiteSpace(c)))
+        {
+            try
+            {
+                if (File.Exists(candidate))
+                {
+                    Trace.WriteLine($"Resolved '{fileName}' to '{candidate}' (not on PATH).");
+
+                    return candidate;
+                }
+            }
+            catch (ArgumentException)
+            {
+                // ignore a candidate the environment cannot express
+            }
+        }
+
+        return fileName;
+    }
+
+    /// <summary>
+    ///     Builds the PATH handed to a child process: whatever this process already has, plus the standard Windows
+    ///     toolchain directories. A trimmed PATH is the failure this guards against - the child starts but reports
+    ///     "The term 'npm' is not recognized" - and duplicate or missing entries are harmless for a lookup.
+    /// </summary>
+    private static string BuildChildPath()
+    {
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+
+        // The machine and user PATHs come from the registry, so they hold the real toolchain locations (including
+        // version managers that never appear in Program Files, e.g. nvm-windows' C:\nvm4w\nodejs). The well-known
+        // directories stay as a last resort for a machine whose user PATH has been emptied.
+        List<string> sources =
+        [
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.Machine) ?? string.Empty,
+            Environment.GetEnvironmentVariable("PATH", EnvironmentVariableTarget.User) ?? string.Empty,
+            Environment.GetEnvironmentVariable("PATH") ?? string.Empty,
+            Path.Combine(programFiles, "nodejs"),
+            Path.Combine(programFiles, "dotnet"),
+            Path.Combine(programFiles, "PowerShell", "7"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+                ".dotnet", "tools")
+        ];
+
+        return string.Join(';', sources
+            .SelectMany(source => source.Split(';', StringSplitOptions.RemoveEmptyEntries))
+            .Select(entry => entry.Trim().Trim('"'))
+            .Where(entry => entry.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase));
+    }
+
     public static bool FormatOutput =>
         !string.Equals(Environment.GetEnvironmentVariable("FORMAT_OUTPUT"), "false", StringComparison.OrdinalIgnoreCase);
 
@@ -86,9 +218,36 @@ public static partial class ProcessRunner
                 psi.Environment[kvp.Key] = kvp.Value;
             }
 
+            psi.FileName = ResolveExecutable(psi.FileName);
+
+            // Set last, so a caller-supplied PATH is merged rather than replaced. The host process (an agent or CI
+            // shell that trims PATH) can leave this one with only a handful of entries, and the child then starts
+            // but cannot find npm, dotnet, or PowerShell. Every entry that exists is kept, so this only ever adds.
+            psi.Environment["PATH"] = BuildChildPath();
+
             await LaunchResilientTask($"dotnet {arguments}", async _ =>
             {
-                using Process? process = Process.Start(psi);
+                Process? process;
+
+                try
+                {
+                    process = Process.Start(psi);
+                }
+                catch (Exception ex)
+                {
+                    // Process.Start reports "The system cannot find the file specified" for several distinct causes
+                    // (unresolvable FileName, a working directory that does not exist, an invalid parent current
+                    // directory). Log every input the decision depends on, plus the Win32 code, so the cause is
+                    // identified from the log instead of by guessing.
+                    Trace.WriteLine($"PROCESS START FAILED: file='{psi.FileName}' args='{psi.Arguments}' "
+                        + $"cwd='{psi.WorkingDirectory}' cwdExists={Directory.Exists(psi.WorkingDirectory)} "
+                        + $"processCwd='{Environment.CurrentDirectory}' processCwdExists={Directory.Exists(Environment.CurrentDirectory)} "
+                        + $"resolvedOnPath='{ResolveExecutableOnPath(psi.FileName)}' "
+                        + $"win32Code={(ex as System.ComponentModel.Win32Exception)?.NativeErrorCode} "
+                        + $"exception={ex.GetType().Name}: {ex.Message}");
+
+                    throw;
+                }
                 bool lineWasEmpty = false;
                 bool failureTriggered = false;
                 string? failureTriggerWord = null;

@@ -1,0 +1,172 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+
+@code {
+    [TestMethod]
+    public async Task TestCanRenderEditorWidget(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+        <Basemap>
+            <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+        </Basemap>
+    </Map>
+                <EditorWidget />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertWidgetExists", args: "esri.widgets.Editor");
+    }
+    
+    [TestMethod]
+    public async Task TestCanRenderEditorWidgetWithSnappingOptions(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+        <Basemap>
+            <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+        </Basemap>
+    </Map>
+                <EditorWidget>
+                    <SnappingOptions Enabled="true" />
+                </EditorWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertWidgetExists", args: "esri.widgets.Editor");
+    }
+    
+    [TestMethod]
+    public async Task TestCanRenderEditorWidgetWithLayerInfos(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapView? view = null;
+        EditorWidget? editor = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="layerViewCreated">
+                <WebMap>
+                    <PortalItem PortalItemId="154ba34201774bb29f7c3b68adf52b6a" />
+                </WebMap>
+                <EditorWidget @ref="editor">
+                    <SnappingOptions Enabled="true" />
+                </EditorWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // The WebMap's layers are imported from JS asynchronously, so Map.Layers is still null right
+        // after the view renders. Wait for a layer view before reading it.
+        await WaitForLayerToRender<FeatureLayer>(timeoutInSeconds: 30);
+        FeatureLayer[] expectedLayers = view!.Map!.Layers!.OfType<FeatureLayer>().ToArray();
+        List<EditorLayerInfo> layerInfos = [];
+        foreach (FeatureLayer layer in expectedLayers)
+        {
+            Console.WriteLine(layer.Id);
+
+            FormTemplate formTemplate = layer.Title == "Police routes"
+                ? new FormTemplate(elements: [
+                    new FieldElement(fieldName: "PatrolType", label: "Patrol Type")
+                ])
+                : new FormTemplate(elements: [
+                    new FieldElement(fieldName: "fulladdr", label: "Full Address"),
+                    new FieldElement(fieldName: "neighborhood", label: "Neighborhood"),
+                    new FieldElement(fieldName: "ucrdesc", label: "UCR Description"),
+                    new FieldElement(fieldName: "crimecategory", label: "Category"),
+                    new FieldElement(fieldName: "casestatus", label: "Status")
+                ]);
+
+            layerInfos.Add(new EditorLayerInfo(layer.Id, formTemplate: formTemplate, layer: layer));
+        }
+        await editor!.SetLayerInfos(layerInfos);
+        EditorViewModel viewModel = new(layerInfos: layerInfos);
+        await editor.SetViewModel(viewModel);
+        await AssertJavaScript("assertWidgetExists", args: "esri.widgets.Editor");
+
+        // Editor items populate asynchronously after the view model is set; poll with a bounded retry
+        // instead of a fixed delay.
+        IReadOnlyList<EditorItem>? editorItems = null;
+        for (int attempt = 0; attempt < 30 && (editorItems is null || editorItems.Count == 0); attempt++)
+        {
+            await Task.Delay(100);
+            editorItems = await viewModel.GetEditorItems();
+        }
+
+        Assert.IsNotNull(editorItems);
+        FeatureLayer[] readBackLayers = editorItems.Select(item => item.Layer).OfType<FeatureLayer>().ToArray();
+        Assert.IsNotEmpty(readBackLayers);
+
+        foreach (FeatureLayer expected in expectedLayers)
+        {
+            FeatureLayer? actual = readBackLayers.SingleOrDefault(candidate =>
+                candidate.ArcGISLayerId == expected.ArcGISLayerId);
+            Assert.IsNotNull(actual);
+            AssertLayerIdentity(expected, actual);
+        }
+    }
+
+    [TestMethod]
+    public async Task TestCanEditAttributesAcrossMultipleFeatures(Action renderHandler)
+    {
+        MapView? view = null;
+        EditorWidget? editor = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" />
+                    </Basemap>
+                </Map>
+                <EditorWidget @ref="editor" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        // An in-memory layer keeps the test off any feature service, so the edit is committed to the layer itself.
+        // It is added after render because a layer declared as <Map> markup never reaches the map in the browser suite
+        // today (FeatureLayerTests.TestCanRenderFeatureLayer fails the same way).
+        List<Graphic> graphics = Enumerable.Range(1, 3)
+            .Select(i => new Graphic(new Point(i * 0.1, i * 0.1),
+                attributes: new AttributesDictionary(new Dictionary<string, object?>
+                {
+                    ["OBJECTID"] = i, ["Name"] = $"Site {i}", ["Status"] = "Pending"
+                })))
+            .ToList();
+#pragma warning disable BL0005
+        List<Field> fields =
+        [
+            new(name: "OBJECTID", alias: "OBJECTID", editable: false, nullable: false) { Type = FieldType.Oid },
+            new(name: "Name", alias: "Name", length: 50) { Type = FieldType.String },
+            new(name: "Status", alias: "Status", length: 50) { Type = FieldType.String }
+        ];
+#pragma warning restore BL0005
+        FeatureLayer layer = new(source: graphics, fields: fields, outFields: ["*"], objectIdField: "OBJECTID",
+            geometryType: FeatureGeometryType.Point, title: "Survey sites");
+        await view!.AddLayer(layer);
+        await AssertJavaScript("editorMultiFeatureAsserts.waitForLayerView", args: layer.Id);
+
+        // EditorWidget.StartUpdateFeaturesWorkflow drops its argument on the way to the element, so the workflow is
+        // started through the element's own method. The edit itself still runs through <arcgis-editor>.
+        await AssertJavaScript("editorMultiFeatureAsserts.startMultiFeatureWorkflow",
+            args: [editor!.Id, layer.Id]);
+        await AssertJavaScript("editorMultiFeatureAsserts.assertMultiFeatureWorkflowActive",
+            args: [editor.Id, 3]);
+
+        await AssertJavaScript("editorMultiFeatureAsserts.setFieldOnAllFeaturesAndCommit",
+            args: [editor.Id, layer.Id, "Status", "Reviewed", 3]);
+    }
+
+    private static void AssertLayerIdentity(FeatureLayer expected, FeatureLayer actual)
+    {
+        Assert.AreNotEqual(Guid.Empty, actual.Id);
+        Assert.AreEqual(expected.Id, actual.Id);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(actual.ArcGISLayerId));
+        Assert.AreEqual(expected.ArcGISLayerId, actual.ArcGISLayerId);
+    }
+}

@@ -1,0 +1,111 @@
+@using System.Collections.Concurrent
+
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // V5 release notes example: await sketchWidget.TriggerUpdate([graphic], null);
+    // The single-graphic caller wraps the graphic in a collection and passes null to use the widget's default
+    // UpdateOptions, rather than passing two object parameters.
+
+    [TestMethod]
+    public async Task TestTriggerUpdateWithGraphicListAndNullOptionsStartsDefaultUpdate(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        ConcurrentQueue<UpdateEvent> updateEvents = new();
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnUpdate="@(updateEvent =>
+                              {
+                                  updateEvents.Enqueue(updateEvent);
+                                  return Task.CompletedTask;
+                              })" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+        Assert.IsNotNull(widget);
+
+        Graphic graphic = new(
+            new Polygon([new MapPath(new MapPoint(-10, 30), new MapPoint(-10, 40),
+                new MapPoint(0, 40), new MapPoint(0, 30), new MapPoint(-10, 30))]),
+            new SimpleFillSymbol(new Outline(new MapColor("white"), 1), new MapColor(255, 165, 0, 0.6)));
+
+        await layer!.Add(graphic);
+        await WaitForCondition(() => layer.Graphics.Count == 1,
+            "The graphic was not added to the layer before TriggerUpdate was called.");
+
+        try
+        {
+            // null asks for the widget's default update options: the transform tool.
+            await widget!.TriggerUpdate([graphic], null);
+
+            await WaitForCondition(() => !updateEvents.IsEmpty,
+                "TriggerUpdate([graphic], null) did not raise the sketch's update event.");
+
+            UpdateEvent start = updateEvents.First();
+            Assert.AreEqual(SketchUpdateEventState.Start, start.State,
+                "TriggerUpdate should start the update operation with an update event in the start state.");
+            Assert.AreEqual(UpdateEventType.Update, start.Type);
+            Assert.AreEqual(UpdateTool.Transform, start.Tool,
+                "Passing null should leave the default transform tool in effect.");
+            Assert.IsFalse(start.Aborted);
+            Assert.HasCount(1, start.Graphics,
+                "The start event should carry the one graphic passed to TriggerUpdate.");
+            Assert.AreEqual(graphic.Id, start.Graphics.First().Id,
+                "The start event's graphic should be the one passed to TriggerUpdate.");
+
+            SketchTool? activeTool = await widget.GetActiveTool();
+            Assert.AreEqual(SketchTool.Transform, activeTool,
+                "The widget's active tool should be transform while the default update operation is active.");
+
+            SketchWidgetState? state = await widget.GetState();
+            Assert.AreEqual(SketchWidgetState.Active, state,
+                "The sketch widget should report the active state while the update operation is active.");
+        }
+        finally
+        {
+            // End the interactive operation even if an assertion above failed, so it cannot outlive the test.
+            await widget!.Cancel();
+        }
+
+        await WaitForCondition(() => updateEvents.Any(e => e.State == SketchUpdateEventState.Complete),
+            "Cancelling the triggered update should finish it with a complete event.");
+
+        UpdateEvent complete = updateEvents.First(e => e.State == SketchUpdateEventState.Complete);
+        Assert.IsTrue(complete.Aborted, "Cancelling the triggered update should complete it with Aborted set.");
+    }
+
+    /// <summary>
+    ///     Polls until the condition holds, so a failure names what never arrived instead of racing the
+    ///     asynchronous JavaScript-to-C# hop.
+    /// </summary>
+    private static async Task WaitForCondition(Func<bool> condition, string failureMessage,
+        int timeoutInSeconds = 10)
+    {
+        var tries = timeoutInSeconds * 10;
+
+        while (tries-- > 0)
+        {
+            if (condition()) return;
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail(failureMessage);
+    }
+}

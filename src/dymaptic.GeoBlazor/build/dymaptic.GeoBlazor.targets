@@ -1,0 +1,32 @@
+<Project>
+  <!-- Static web asset endpoint fixes (import map size and chunk caching). See the file for why they
+       cannot be expressed as static web asset property/endpoint settings. -->
+  <Import Project="dymaptic.GeoBlazor.StaticWebAssets.targets" />
+
+  <!-- Enums and Model are deliberately absent. Their broad type sets contain names that
+       collide with common framework types (RenderMode, Style, FieldInfo, Message).
+       Consumers import those two namespaces explicitly where needed. -->
+  <ItemGroup Condition="'$(GeoBlazorImplicitUsings)' != 'false'">
+    <Using Include="dymaptic.GeoBlazor" />
+    <Using Include="dymaptic.GeoBlazor.Attributes" />
+    <Using Include="dymaptic.GeoBlazor.Components" />
+    <Using Include="dymaptic.GeoBlazor.Components.Geometries" />
+    <Using Include="dymaptic.GeoBlazor.Components.Layers" />
+    <Using Include="dymaptic.GeoBlazor.Components.Logic" />
+    <Using Include="dymaptic.GeoBlazor.Components.Operators" />
+    <Using Include="dymaptic.GeoBlazor.Components.Popups" />
+    <Using Include="dymaptic.GeoBlazor.Components.Renderers" />
+    <Using Include="dymaptic.GeoBlazor.Components.Symbols" />
+    <Using Include="dymaptic.GeoBlazor.Components.Views" />
+    <Using Include="dymaptic.GeoBlazor.Components.Widgets" />
+    <Using Include="dymaptic.GeoBlazor.Events" />
+    <Using Include="dymaptic.GeoBlazor.Exceptions" />
+    <Using Include="dymaptic.GeoBlazor.Extensions" />
+    <Using Include="dymaptic.GeoBlazor.Functions" />
+    <Using Include="dymaptic.GeoBlazor.Interfaces" />
+    <Using Include="dymaptic.GeoBlazor.Options" />
+    <Using Include="dymaptic.GeoBlazor.Results" />
+    <Using Include="dymaptic.GeoBlazor.Serialization" />
+    <Using Include="dymaptic.GeoBlazor.Settings" />
+  </ItemGroup>
+</Project>

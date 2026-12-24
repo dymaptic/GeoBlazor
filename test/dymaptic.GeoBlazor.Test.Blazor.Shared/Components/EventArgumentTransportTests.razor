@@ -1,0 +1,75 @@
+@inherits TestRunnerBase
+@using dymaptic.GeoBlazor.Serialization
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // Regression test for the event-argument envelope. The design rests on one mechanism that nothing else in
+    // the tree covers: an IJSStreamReference nested inside an object argument deserializes and its bytes arrive.
+    // It is proven for returns (SerializedReturn, takeScreenshot) and this pins it for arguments, in the hosting
+    // mode the envelope was built for.
+
+    [TestMethod]
+    public async Task TestEventArgumentCarriesTextBelowTheThresholdAndAStreamAboveIt()
+    {
+        _textArrived = new TaskCompletionSource<EventArgumentPayload?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _streamArrived = new TaskCompletionSource<EventArgumentPayload?>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using DotNetObjectReference<EventArgumentTransportTests> reference = DotNetObjectReference.Create(this);
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/eventArgumentTransport.js");
+
+        // One kilobyte is far under the Server threshold, so the small payload takes the text arm and the large
+        // one takes the stream arm, in the same hosting mode and the same handler.
+        await module.InvokeVoidAsync("sendEventArguments", reference, 1024);
+
+        Task both = Task.WhenAll(_textArrived.Task, _streamArrived.Task);
+        Assert.AreSame(both, await Task.WhenAny(both, Task.Delay(TimeSpan.FromSeconds(30))),
+            "The handler did not receive both event arguments within thirty seconds.");
+
+        EventArgumentPayload? text = _textArrived.Task.Result;
+        EventArgumentPayload? stream = _streamArrived.Task.Result;
+
+        Assert.IsNotNull(text, "The text arm of the envelope did not deserialize into the handler's event type.");
+        Assert.AreEqual("text-arm", text.Name);
+        Assert.AreEqual(3, text.Count);
+
+        Assert.IsNotNull(stream, "The stream arm of the envelope did not deserialize into the handler's event type.");
+        Assert.AreEqual("stream-arm", stream.Name);
+        Assert.IsNotNull(stream.Padding, "The stream arm lost its payload on the way to the handler.");
+        Assert.HasCount(40 * 1024, stream.Padding,
+            "The stream arm lost bytes on the way to the handler.");
+    }
+
+    /// <summary>
+    ///     Receives one event argument and reads whatever form it carries, exactly as a generated handler does.
+    /// </summary>
+    [JSInvokable]
+    public async Task OnJsEventArgument(JsEventArgument eventArgument)
+    {
+        EventArgumentPayload? payload = await eventArgument.ReadAsync<EventArgumentPayload?>();
+
+        if (payload?.Name == "stream-arm")
+        {
+            _streamArrived.TrySetResult(payload);
+
+            return;
+        }
+
+        _textArrived.TrySetResult(payload);
+    }
+
+    private TaskCompletionSource<EventArgumentPayload?> _textArrived =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private TaskCompletionSource<EventArgumentPayload?> _streamArrived =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>
+    ///     A payload with one member of each kind the two arms have to carry: a short string, a number, and a long
+    ///     one only the stream arm reaches.
+    /// </summary>
+    public sealed record EventArgumentPayload(string? Name, int Count, string? Padding);
+}
