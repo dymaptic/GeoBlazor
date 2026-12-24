@@ -1,6 +1,6 @@
 ﻿# GeoBlazor Tests
 
-## dymaptic.GeoBlazor.Core.Test
+## dymaptic.GeoBlazor.Test
 
 This library includes unit tests, integration tests, and Playwright automation tests.
 The playwright tests verify pages and actions. Unfortunately, this is long-running and brittle. It is recommended
@@ -9,22 +9,22 @@ instead to use the Blazor Test Runner.
 ## Blazor Test Runner
 
 This consists of 3 libraries, just like the samples:
-- dymaptic.GeoBlazor.Core.Test.Blazor.Shared: Includes all the test runner logic and tests.
-- dymaptic.GeoBlazor.Core.Test.WebApp: Runner for testing GeoBlazor in the browser.
-- dymaptic.GeoBlazor.Core.Test.WebApp.Client: Client for the test runner, which allows for switching between Server and WebAssembly modes.
+- dymaptic.GeoBlazor.Test.Blazor.Shared: Includes all the test runner logic and tests.
+- dymaptic.GeoBlazor.Test.WebApp: Runner for testing GeoBlazor in the browser.
+- dymaptic.GeoBlazor.Test.WebApp.Client: Client for the test runner, which allows for switching between Server and WebAssembly modes.
 
 The test runner is a Blazor application that runs the tests in the browser. It is
 designed to mimic an IDE test runner, yet you can also see the maps in the view.
 
 ### Running the Test Runner
 
-To run the test runner, simply run `dymaptic.GeoBlazor.Core.Test.WebApp`.
+To run the test runner, simply run `dymaptic.GeoBlazor.Test.WebApp`.
 You will see a web page in the browser with options for running tests, either all together, by class, or individually.
 Errors are displayed inline with the tests, and include a full stack trace.
 
 ### Creating a Blazor Test Runner Test
 
-1. Create a new class in `dymaptic.GeoBlazor.Core.Test.Blazor.Shared/Components` that inherits from `BlazorTestBase`
+1. Create a new class in `dymaptic.GeoBlazor.Test.Blazor.Shared/Components` that inherits from `BlazorTestBase`
    and has the following code.
 
 ```csharp

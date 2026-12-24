@@ -1,0 +1,67 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    /// <summary>
+    ///     Reproduces the intermittent view-ready hang on the samples page <c>/imagery-tile-layer</c>: an Albers
+    ///     <see cref="SpatialReference" /> 102003 view, a FeatureLayer-only basemap, and an
+    ///     <see cref="ImageryTileLayer" />, placed by <see cref="View.Center" /> plus <see cref="View.Zoom" />.
+    /// </summary>
+    /// <remarks>
+    ///     The hang leaves the view at scale 0 and resolution 0 with no fatal error, so it never reports a failure
+    ///     of its own; only a timeout catches it. When that happens the diagnostic assertion reads the view's own
+    ///     state and throws with it, which is what a loop over this test records.
+    ///     <para>
+    ///         This page exists to measure a rate, not to guard a behavior: a single pass proves nothing and a
+    ///         single failure is not a regression. See <c>imagery-hang-shows-a-zero-scale-view</c> in the
+    ///         repository memory for the recorded signature and the rates measured on the samples page.
+    ///     </para>
+    ///     <para>
+    ///         Measured 2026-11-24 by looping this page with a fresh browser context per iteration: 0 hangs in 10
+    ///         iterations in Server and 0 in 10 in WebAssembly, against 1 to 6 in 25 on the samples page. So this
+    ///         view configuration is not the whole trigger; whatever the samples page adds — its own page shell,
+    ///         its overlay markup, or its readiness path through <c>viewOnReady()</c> rather than the render
+    ///         notification this harness waits on — is part of it. Do not treat a passing run here as evidence
+    ///         about the samples hang.
+    ///     </para>
+    /// </remarks>
+    [TestMethod]
+    public async Task TestAlbersImageryTileLayerViewBecomesReady(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Center="@(new Point(-100, 40))" Zoom="4" BackgroundColor="@(new MapColor("#F5F5F5"))">
+                <SpatialReference Wkid="102003" />
+                <Map>
+                    <Basemap>
+                        <FeatureLayer Url="https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer/2"
+                                      Effect="@(new Effect("drop-shadow(-10px, 10px, 6px gray)"))">
+                            <SimpleRenderer>
+                                <SimpleFillSymbol Color="@(new MapColor("#505050"))">
+                                    <Outline Color="@(new MapColor("#DCDCDC"))" Width="@("0.5px")" />
+                                </SimpleFillSymbol>
+                            </SimpleRenderer>
+                        </FeatureLayer>
+                    </Basemap>
+                    <ImageryTileLayer Url="https://tiledimageservices.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/NLCD_2016_Land_Cover_L48_20190424/ImageServer" />
+                </Map>
+            </MapView>);
+
+        try
+        {
+            // Shorter than the samples page's 60 s render timeout on purpose: a view that has not resolved by now
+            // is one of the stuck ones, and a loop over this test pays for every second.
+            await WaitForMapToRender(timeoutInSeconds: 45);
+        }
+        catch (TimeoutException)
+        {
+            // Names the stuck state in the failure, so a loop records scale, resolution, zoom and lods instead of
+            // only "did not render".
+            await AssertJavaScript("imageryTileLayerAsserts.assertViewBecameReady");
+            throw;
+        }
+    }
+}

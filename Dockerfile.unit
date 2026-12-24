@@ -24,8 +24,8 @@ RUN apt-get update \
 
 # Install NPM Packages
 WORKDIR /work
-WORKDIR /work/src/dymaptic.GeoBlazor.Core
-COPY ./src/dymaptic.GeoBlazor.Core/package*.json ./
+WORKDIR /work/src/dymaptic.GeoBlazor
+COPY ./src/dymaptic.GeoBlazor/package*.json ./
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm npm ci --no-audit --prefer-offline
 
 WORKDIR /work
@@ -76,7 +76,7 @@ RUN groupadd -r info && useradd -r -g info info \
     && chown -R info:info /work/test
 
 # Copy entrypoint script
-COPY ./test/dymaptic.GeoBlazor.Core.Test.Automation/docker-entrypoint.sh /docker-entrypoint.sh
+COPY ./test/dymaptic.GeoBlazor.Test.Automation/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 ARG FILTER

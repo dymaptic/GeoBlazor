@@ -1,0 +1,23 @@
+@using dymaptic.GeoBlazor.Settings
+
+@if (!BlazorEnvironment.IsHybrid)
+{
+    <HeadContent>
+        <link href="_content/dymaptic.GeoBlazor" />
+        <link rel="modulepreload" href="@JsModuleManager.CoreModuleUrl" />
+    </HeadContent>
+}
+
+
+@code {
+    [Inject]
+    public required IJSRuntime JsRuntime { get; set; }
+
+    protected override void OnAfterRender(bool firstRender)
+    {
+        if (firstRender)
+        {
+            BlazorEnvironment.Initialize(JsRuntime);
+        }
+    }
+}

@@ -1,0 +1,116 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // /widgets toggles the Editor and Sketch widgets on and off. Each mount reads the widget's view models back into
+    // C#: `arcgis-editor` and `arcgis-sketch` expose `viewModel` through a lumina binder proxy, the readback mints a
+    // GeoBlazor id for it, and the C# object that receives it is a value on the widget rather than a rendered child,
+    // so nothing disposed it and nothing removed its registration. Once the widget was gone the proxy could no longer
+    // answer a property read, and the next registry sweep logged
+    // `lookupGeoBlazorId: reading uid of registered object '<guid>' threw`. See readbackRegistrationAsserts.js.
+    [TestMethod]
+    public async Task TestTogglingSketchUnwindsViewModelRegistrations(Action renderHandler)
+    {
+        // The runner reuses this component instance when it retries, so the widget has to start mounted.
+        _showSketch = true;
+        MapView? view = null;
+        SketchWidget? widget = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <GraphicsLayer />
+                </Map>
+                @if (_showSketch)
+                {
+                    <SketchWidget @ref="widget" Position="OverlayPosition.TopRight" />
+                }
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(widget);
+
+        string widgetId = widget!.Id.ToString();
+        string viewId = view!.Id.ToString();
+
+        // The readback registers the object `arcgis-sketch` exposes as `viewModel`, and the assertion follows that
+        // object by identity: the wrapper's class name is mangled in a minified Release bundle, so it is not an
+        // identity the test can use.
+        await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationExists",
+            args: [widgetId, "arcgis-sketch"]);
+
+        // Two off/on cycles: each mount registers its own view model under a fresh minted id, so one cycle would not
+        // show a page that keeps toggling accumulating an entry every time.
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            _showSketch = false;
+            await InvokeAsync(StateHasChanged);
+            await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationUnwound",
+                args: [widgetId, viewId]);
+
+            _showSketch = true;
+            await InvokeAsync(StateHasChanged);
+            await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationExists",
+                args: [widgetId, "arcgis-sketch"]);
+        }
+    }
+
+    // The same defect through the Editor widget. Its view model carries further view models (attachments, feature
+    // templates, the sketch it drives), so the readback registers several of them per mount.
+    [TestMethod]
+    public async Task TestTogglingEditorUnwindsViewModelRegistrations(Action renderHandler)
+    {
+        _showEditor = true;
+        MapView? view = null;
+        EditorWidget? widget = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                @if (_showEditor)
+                {
+                    <EditorWidget @ref="widget" />
+                }
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(widget);
+
+        string widgetId = widget!.Id.ToString();
+        string viewId = view!.Id.ToString();
+
+        // The wrapper registered for the editor's own view model, which is the entry that was left behind. The view
+        // models nested inside it (attachments, feature templates, the sketch it drives) stay registered after a
+        // teardown, because the readback hands them to the editor's view model rather than to the widget, and that
+        // value is never disposed. They still answer a `uid` read, so the sweep assertion below, which reads every
+        // registered entry, is what proves they are not the reported failure; they are a known leak tracked on the
+        // issue.
+        await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationExists",
+            args: [widgetId, "arcgis-editor"]);
+
+        for (int cycle = 0; cycle < 2; cycle++)
+        {
+            _showEditor = false;
+            await InvokeAsync(StateHasChanged);
+            await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationUnwound",
+                args: [widgetId, viewId]);
+
+            _showEditor = true;
+            await InvokeAsync(StateHasChanged);
+            await AssertJavaScript("readbackRegistrationAsserts.assertWidgetViewModelRegistrationExists",
+                args: [widgetId, "arcgis-editor"]);
+        }
+    }
+
+    private bool _showSketch;
+    private bool _showEditor;
+}

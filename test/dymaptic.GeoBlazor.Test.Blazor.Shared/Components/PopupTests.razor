@@ -1,0 +1,681 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanActivatePopupAction(Action renderHandler)
+    {
+        MapView? mapView = null;
+        var callbackCalled = false;
+
+        Task MeasureThis()
+        {
+            callbackCalled = true;
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(@<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <FeatureLayer Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0">
+                        <PopupTemplate Title="@("Trail Run")" StringContent="{name}" OnTriggerAction="MeasureThis">
+                            <ActionButton Title="Measure Length"
+                                          ActionId="measure-this" />
+                        </PopupTemplate>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("clickOnPopupAction", args: mapView!.Id);
+        var tries = 10;
+        while (!callbackCalled && (tries > 0))
+        {
+            await Task.Delay(1000);
+            tries--;
+        }
+        Assert.IsTrue(callbackCalled);
+    }
+
+    /// <summary>
+    ///     A declared <see cref="PopupWidget" /> is the view's popup, and the actions its template
+    ///     declares must be laid out. The popup component kept its action bar hidden, so every action measured 0x0
+    ///     and no pointer event could reach one, even though the DOM held them.
+    /// </summary>
+    [TestMethod]
+    public async Task TestPopupComponentActionIsLaidOut(Action renderHandler)
+    {
+        MapView? mapView = null;
+        AddMapRenderFragment(@<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <FeatureLayer Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0">
+                        <PopupTemplate Title="@("Trail Run")" StringContent="{name}">
+                            <ActionButton Title="Measure Length"
+                                          ActionId="measure-this" />
+                        </PopupTemplate>
+                    </FeatureLayer>
+                </Map>
+                <PopupWidget />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertPopupActionIsLaidOut", args: ["Measure Length"]);
+    }
+
+    [TestMethod]
+    public async Task TestPopupActionsOnGraphicsGetDisposed(Action renderHandler)
+    {
+        int callbackCalled = 0;
+        MapView? mapView = null;
+        GraphicsLayer? layer = null;
+
+        Task ButtonClicked(ActionEvent actionEvent)
+        {
+            callbackCalled++;
+            return Task.CompletedTask;
+        }
+
+        PopupWidget? popupWidget = null;
+
+        AddMapRenderFragment(@<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <PopupWidget @ref="popupWidget" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        
+        ActionButton actionButton = new ActionButton("Button Click", null, "test-1");
+
+        PopupTemplate popupTemplate = new PopupTemplate("PopupText", actions: [actionButton]);
+        popupWidget!.OnTriggerActionFunction = ButtonClicked;
+        Graphic testGraphic = new(new Point(0, 0),
+            new SimpleMarkerSymbol(color: new MapColor("red"), size: 10),
+            popupTemplate);
+        await layer!.Add(testGraphic);
+        await AssertJavaScript("clickOnGraphicPopupAction", args: mapView!.Id);
+        var tries = 10;
+        while (callbackCalled < 1 && (tries > 0))
+        {
+            await Task.Delay(1000);
+            tries--;
+        }
+        Assert.AreEqual(1, callbackCalled);
+        await layer.Clear();
+        testGraphic = new(new Point(0, 0),
+            new SimpleMarkerSymbol(color: new MapColor("red"), size: 10),
+            popupTemplate);
+        await layer.Add(testGraphic);
+        await AssertJavaScript("clickOnGraphicPopupAction", args: mapView!.Id);
+        tries = 10;
+        while (callbackCalled < 2 && (tries > 0))
+        {
+            await Task.Delay(1000);
+            tries--;
+        }
+
+        await Task.Delay(1000);
+        Assert.AreEqual(2, callbackCalled);
+    }
+
+    [TestMethod]
+    public async Task TestGraphicPopupActionKeepsItsActionId(Action renderHandler)
+    {
+        // A Graphic's PopupTemplate crosses to JavaScript as a protobuf record, and a record carries no
+        // `geoBlazorClassName` marker. The generated action builder switches on that marker, so it fell through to
+        // sanitize(), which dropped the component id and left ActionId unmapped. ArcGIS then held an ActionButton
+        // with no id, refused it, and reported an empty ActionId back to .NET. A markup PopupTemplate takes the
+        // JSON path, which still carries the marker, so only this graphic path catches the loss.
+        MapView? mapView = null;
+        GraphicsLayer? layer = null;
+        PopupWidget? popupWidget = null;
+        string? receivedActionId = null;
+        int callbackCount = 0;
+
+        Task ButtonClicked(ActionEvent actionEvent)
+        {
+            receivedActionId = actionEvent.Action.ActionId;
+            callbackCount++;
+            return Task.CompletedTask;
+        }
+
+        AddMapRenderFragment(@<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <PopupWidget @ref="popupWidget" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+        Assert.IsNotNull(popupWidget);
+
+        PopupTemplate popupTemplate = new("PopupText",
+            actions: [new ActionButton("Button Click", null, "test-1")]);
+        popupWidget.OnTriggerActionFunction = ButtonClicked;
+        await layer!.Add(new Graphic(new Point(0, 0),
+            new SimpleMarkerSymbol(color: new MapColor("red"), size: 10), popupTemplate));
+
+        await AssertJavaScript("clickOnGraphicPopupActionAssertingId", args: [mapView!.Id, "Button Click", "test-1"]);
+
+        for (int tries = 10; callbackCount < 1 && tries > 0; tries--)
+        {
+            await Task.Delay(1000);
+        }
+
+        Assert.AreEqual(1, callbackCount, "The popup action must reach .NET.");
+        Assert.AreEqual("test-1", receivedActionId, "The action id must survive the round trip to .NET.");
+    }
+
+    [TestMethod]
+    public async Task TestPopupsWithFieldInfoContent(Action renderHandler)
+    {
+        Random random = new();
+        List<Graphic> graphics = [];
+        for (int i = 0; i < 100; i++)
+        {
+            Point location = new(random.Next(-180, 180), random.Next(-90, 90));
+            Symbol symbol = new SimpleMarkerSymbol(new Outline(new MapColor("black"), 1), 
+                new MapColor("green"));
+            PopupTemplate popupTemplate = new("{Name}",
+                content:
+                [
+                    new FieldsContent(
+                    [
+                        new FieldInfo("Category"),
+                        new FieldInfo("SubCategory"),
+                        new FieldInfo("Latitude"),
+                        new FieldInfo("Longitude"),
+                        new FieldInfo("Quantity"),
+                        new FieldInfo("Weight")
+                    ])
+                ]);
+            AttributesDictionary attributes = new(new Dictionary<string, object?>
+            {
+                { "OBJECT_ID", random.Next(1, 1000) },
+                { "Category", "shipment" },
+                { "SubCategory", "stuff" },
+                { "Name", "my stuff" },
+                { "Latitude", location.Latitude },
+                { "Longitude", location.Longitude },
+                { "Quantity", random.Next(1, 100) },
+                { "Weight", random.Next(1, 1000) }
+            });
+
+            Graphic graphic = new(location, symbol, popupTemplate, attributes);
+            graphics.Add(graphic);
+        }
+
+        GraphicsLayer? layer = null;
+        
+        AddMapRenderFragment(
+            @<MapView Class="map-view" OnViewRendered="renderHandler">
+                <PopupWidget DefaultPopupTemplateEnabled="true" />
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisStreetsReliefBase" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer">
+
+                    </GraphicsLayer>
+                </Map>
+            </MapView>);
+        
+        await WaitForMapToRender();
+        
+        Assert.IsNotNull(layer);
+        
+        await layer!.AddMany(graphics);
+        
+        await Task.Delay(500); // Allow time for the graphics to render
+
+        await AssertJavaScript("assertGraphicExistsInLayer", args: [layer.Id, "point", 100]);
+    }
+
+    [TestMethod]
+    public async Task TestPopupStringContentOnLayerRendersContent(Action renderHandler)
+    {
+        // A PopupTemplate attached to a Layer is serialized as a plain JSON component tree, so
+        // `content` crosses the wire as an IContent[] array rather than the protobuf wrapper record
+        // that the Graphic path produces.
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView Class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer"
+                                  Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0">
+                        <PopupTemplate Title="@("Trail Run")" StringContent="GeoBlazorStringContentMarker" />
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+
+        await AssertJavaScript("assertPopupContentContainsText",
+            args: [layer!.Id, "GeoBlazorStringContentMarker"]);
+    }
+
+    [TestMethod]
+    public async Task TestPopupExplicitContentOnLayerRendersContent(Action renderHandler)
+    {
+        // Same array wire shape as TestPopupStringContentOnLayerRendersContent, but with explicit
+        // content elements instead of the StringContent convenience, and more than one element.
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView Class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer"
+                                  Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0">
+                        <PopupTemplate Title="@("Trail Run")">
+                            <TextContent Text="GeoBlazorExplicitContentMarker" />
+                            <TextContent Text="GeoBlazorSecondContentMarker" />
+                        </PopupTemplate>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+
+        await AssertJavaScript("assertPopupContentContainsText",
+            args: [layer!.Id, "GeoBlazorExplicitContentMarker"]);
+        await AssertJavaScript("assertPopupContentContainsText",
+            args: [layer!.Id, "GeoBlazorSecondContentMarker"]);
+    }
+
+    [TestMethod]
+    public async Task TestOpenPopupShowsPlainStringContent(Action renderHandler)
+    {
+        // A plain-string Content is Popup content text, not serialized JSON. It used to cross the wire as
+        // "GeoBlazorPlainStringContentMarker" and throw in JSON.parse, so OpenPopup rejected and no popup
+        // opened.
+        MapView? view = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisStreets" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(view);
+
+        await view!.OpenPopup(new ViewPopupOpenOptions
+        {
+            Title = "Reverse geocode",
+            Content = "GeoBlazorPlainStringContentMarker",
+            Location = new Point(-78.4922, -0.21489)
+        });
+
+        await AssertJavaScript("openPopupAsserts.assertOpenPopupShowsText",
+            args: [view.Id, "GeoBlazorPlainStringContentMarker"]);
+    }
+    [TestMethod]
+    public async Task TestOpenPopupShowsStructuredContentSentAsJSON(Action renderHandler)
+    {
+        // Structured content still travels as a JSON string, and the tolerant parser must keep parsing it rather
+        // than pass the raw text through. That is the case a plain-string fix is most likely to break.
+        MapView? view = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisStreets" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(view);
+
+        await view!.OpenPopup(new ViewPopupOpenOptions
+        {
+            Title = "Structured content",
+            Content = """[{"type":"text","text":"GeoBlazorStructuredContentMarker"}]""",
+            Location = new Point(-78.4922, -0.21489)
+        });
+
+        await AssertJavaScript("openPopupAsserts.assertOpenPopupShowsText",
+            args: [view.Id, "GeoBlazorStructuredContentMarker"]);
+    }
+
+    // A popup title, content, or custom-content creator supplied as a .NET callback receives the
+    // clicked feature with its complete polygon. The projected event of a state outline is far larger than the 32 KiB
+    // a default Blazor Server hub accepts in one message, so the callbacks send it as a text-or-stream envelope. Each
+    // case opens a small control and then the large polygon on the same circuit, asserts the rendered result, and
+    // fails if the circuit dropped.
+    [TestMethod]
+    public async Task TestPopupTitleFunctionReceivesLargePolygonOnTheSameCircuit(Action renderHandler)
+    {
+        await RunPopupCallbackCase(renderHandler, PopupCallbackKind.Title);
+    }
+
+    [TestMethod]
+    public async Task TestPopupContentFunctionReceivesLargePolygonOnTheSameCircuit(Action renderHandler)
+    {
+        await RunPopupCallbackCase(renderHandler, PopupCallbackKind.Content);
+    }
+
+    [TestMethod]
+    public async Task TestCustomContentCreatorReceivesLargePolygonOnTheSameCircuit(Action renderHandler)
+    {
+        await RunPopupCallbackCase(renderHandler, PopupCallbackKind.Creator);
+    }
+
+    // A property getter used to copy the previous value's Id onto what it read back. The popup's selected feature is a
+    // different graphic after each selection, so the second read-back came back with the first feature's Id, and a
+    // call on it (SetPopupTemplate here, as the popup-actions sample does) changed the feature the popup had left.
+    [TestMethod]
+    public async Task TestSelectedFeatureReadbackFollowsTheSelection(Action renderHandler)
+    {
+        MapView? view = null;
+        PopupWidget? popup = null;
+        GraphicsLayer? layer = null;
+        Graphic first = NamedGraphic("First", -117.2);
+        Graphic second = NamedGraphic("Second", -117.1);
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler"
+                      Center="new Point(-117.15, 34.05)" Zoom="11">
+                <Map>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <PopupWidget @ref="popup" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        await layer!.Add([first, second]);
+
+        Graphic selectedFirst = await OpenAndReadSelectedFeature(popup!, first, "First");
+        Graphic selectedSecond = await OpenAndReadSelectedFeature(popup!, second, "Second");
+
+        // An unchanged object keeps its identity: each read-back is the graphic the layer registered
+        Assert.AreEqual(first.Id, selectedFirst.Id);
+        Assert.AreEqual(second.Id, selectedSecond.Id);
+
+        await selectedSecond.SetPopupTemplate(new PopupTemplate("Updated second"));
+
+        await AssertJavaScript("openPopupAsserts.assertSelectedFeatureTemplateTitle",
+            args: [view!.Id, "Second", "Updated second"]);
+    }
+
+    private static Graphic NamedGraphic(string name, double longitude)
+    {
+        return new Graphic(new Point(longitude, 34.05), new SimpleMarkerSymbol(),
+            new PopupTemplate("{name}"),
+            new AttributesDictionary(new Dictionary<string, object?> { ["name"] = name }));
+    }
+
+    // Opens the declared popup component, the one a click opens and GetSelectedFeature reads. MapView.OpenPopup
+    // opens the view's own core popup instead, which leaves this component empty. The component selects the feature
+    // asynchronously, so read until it is the one asked for.
+    private static async Task<Graphic> OpenAndReadSelectedFeature(PopupWidget popup, Graphic feature, string name)
+    {
+        await popup.SetFeatures([feature]);
+        await popup.SetLocation((Point)feature.Geometry!);
+        await popup.SetOpen(true);
+
+        Graphic? selected = null;
+
+        for (int attempt = 0; attempt < 50; attempt++)
+        {
+            selected = await popup.GetSelectedFeature();
+
+            if (selected?.Attributes["name"]?.ToString() == name)
+            {
+                return selected;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new AssertFailedException(
+            $"The popup never selected '{name}'; it reads back '{selected?.Attributes["name"]?.ToString()}'.");
+    }
+
+    private enum PopupCallbackKind
+    {
+        Title,
+        Content,
+        Creator
+    }
+
+    private const int SmallRingCount = 1;
+    private const int SmallPointsPerRing = 12;
+    // 4 rings of 500 points projects to about 50 KB, past the hub's 32 KiB
+    private const int LargeRingCount = 4;
+    private const int LargePointsPerRing = 500;
+
+    private async Task RunPopupCallbackCase(Action renderHandler, PopupCallbackKind kind,
+        [CallerMemberName] string methodName = "")
+    {
+        Dictionary<string, PopupTemplateCreatorEvent> received = [];
+        Dictionary<string, int> invocations = [];
+        MapView? view = null;
+        GraphicsLayer? layer = null;
+        Graphic? smallGraphic = null;
+        Graphic? largeGraphic = null;
+
+        PopupTemplateContentCreator CreatorFor(string state)
+        {
+            return new PopupTemplateContentCreator(
+                onPopupTemplateContentCreatorPopupTemplateContentCreatorFunction: async @event =>
+                    (PopupTemplateContentCreated)await Describe(state, @event));
+        }
+
+        async Task<string> Describe(string state, PopupTemplateCreatorEvent @event)
+        {
+            received[state] = @event;
+            invocations[state] = invocations.GetValueOrDefault(state) + 1;
+            Polygon polygon = (Polygon)@event.Graphic.Geometry!;
+            // a graphic operation that needs the restored owner, module, layer, and view
+            object? fips = await @event.Graphic.GetAttribute("state_fips");
+
+            return $"GB-{kind}-{state}-rings{polygon.Rings!.Count}-points{polygon.Rings.Sum(r => r.Count)}-fips{fips}";
+        }
+
+        PopupTemplate TemplateFor(string state)
+        {
+            return kind switch
+            {
+                PopupCallbackKind.Title => new PopupTemplate(
+                    title: PopupTemplateTitle.FromFunction(async @event =>
+                        new PopupTemplateTitleResolved(await Describe(state, @event))),
+                    content: PopupTemplateContent.FromText("body")),
+                PopupCallbackKind.Content => new PopupTemplate(title: "Title",
+                    content: PopupTemplateContent.FromFunction(async @event =>
+                        new PopupTemplateContentResolved(popupTemplateContentResolvedContentCollection:
+                            [new TextContent(await Describe(state, @event))]))),
+                _ => throw new InvalidOperationException("The creator case declares its templates in markup.")
+            };
+        }
+
+        AddMapRenderFragment(@<MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisStreets" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer">
+                        @if (kind == PopupCallbackKind.Creator)
+                        {
+                            @* CustomContent in a C# content collection does not serialize (it is not an IContent), so
+                               the creator case declares its graphics and their templates in markup *@
+                            <Graphic @ref="smallGraphic" Geometry="@BuildStatePolygon(SmallRingCount, SmallPointsPerRing)"
+                                     Symbol="@(new SimpleFillSymbol(color: new MapColor("orange")))"
+                                     Attributes="@StateAttributes("Delaware", "10")">
+                                <PopupTemplate Title="@("Title")">
+                                    <CustomContent Creator="@CreatorFor("Delaware")" />
+                                </PopupTemplate>
+                            </Graphic>
+                            <Graphic @ref="largeGraphic" Geometry="@BuildStatePolygon(LargeRingCount, LargePointsPerRing)"
+                                     Symbol="@(new SimpleFillSymbol(color: new MapColor("orange")))"
+                                     Attributes="@StateAttributes("Alaska", "02")">
+                                <PopupTemplate Title="@("Title")">
+                                    <CustomContent Creator="@CreatorFor("Alaska")" />
+                                </PopupTemplate>
+                            </Graphic>
+                        }
+                    </GraphicsLayer>
+                </Map>
+                <PopupWidget />
+            </MapView>, methodName);
+
+        await WaitForMapToRender(methodName);
+        Assert.IsNotNull(layer);
+
+        Graphic small;
+        Graphic large;
+
+        if (kind == PopupCallbackKind.Creator)
+        {
+            Assert.IsNotNull(smallGraphic);
+            Assert.IsNotNull(largeGraphic);
+            small = smallGraphic;
+            large = largeGraphic;
+        }
+        else
+        {
+            small = BuildStateGraphic("Delaware", "10", SmallRingCount, SmallPointsPerRing, TemplateFor("Delaware"));
+            large = BuildStateGraphic("Alaska", "02", LargeRingCount, LargePointsPerRing, TemplateFor("Alaska"));
+            await layer.Add(small);
+            await layer.Add(large);
+        }
+
+        await AssertJavaScript("popupCallbackAsserts.watchCircuit", methodName);
+
+        // the small control runs first and succeeds on any build of the library
+        string smallText = $"GB-{kind}-Delaware-rings{SmallRingCount}-points{SmallRingCount * SmallPointsPerRing}-fips10";
+        await AssertJavaScript("popupCallbackAsserts.openPopupAndAssertText", methodName,
+            args: [view!.Id, layer.Id, 0, smallText]);
+        await AssertJavaScript("popupCallbackAsserts.logSerializedEventSize", methodName);
+
+        // the large polygon, whose coordinates alone exceed what one hub message holds (asserted on what .NET received)
+        string largeText = $"GB-{kind}-Alaska-rings{LargeRingCount}-points{LargeRingCount * LargePointsPerRing}-fips02";
+        await AssertJavaScript("popupCallbackAsserts.openPopupAndAssertText", methodName,
+            args: [view.Id, layer.Id, 1, largeText]);
+        await AssertJavaScript("popupCallbackAsserts.logSerializedEventSize", methodName);
+
+        AssertPolygonIntact(received["Alaska"], large, LargeRingCount, LargePointsPerRing, expectOverHubLimit: true);
+        AssertPolygonIntact(received["Delaware"], small, SmallRingCount, SmallPointsPerRing, expectOverHubLimit: false);
+        Assert.AreEqual("Alaska", await received["Alaska"].Graphic.GetAttribute("state_name"));
+
+        // another interaction on the same circuit: the callback runs again and the popup renders again
+        await AssertJavaScript("popupCallbackAsserts.openPopupAndAssertText", methodName,
+            args: [view.Id, layer.Id, 1, largeText]);
+        Assert.IsGreaterThanOrEqualTo(2, invocations["Alaska"], "The callback must run for each popup opening.");
+
+        await AssertJavaScript("popupCallbackAsserts.assertCircuitNeverDropped", methodName);
+    }
+
+    private static Graphic BuildStateGraphic(string name, string fips, int ringCount, int pointsPerRing,
+        PopupTemplate template)
+    {
+        return new Graphic(BuildStatePolygon(ringCount, pointsPerRing),
+            new SimpleFillSymbol(color: new MapColor("orange")), template, StateAttributes(name, fips));
+    }
+
+    private static AttributesDictionary StateAttributes(string name, string fips)
+    {
+        return new AttributesDictionary(new Dictionary<string, object?>
+        {
+            { "state_name", name },
+            { "state_fips", fips },
+            { "school_count", 43 }
+        });
+    }
+
+    // deterministic closed rings, so the received polygon can be compared point for point
+    private static Polygon BuildStatePolygon(int ringCount, int pointsPerRing)
+    {
+        List<MapPath> rings = [];
+
+        for (int ring = 0; ring < ringCount; ring++)
+        {
+            MapPath path = [];
+
+            for (int point = 0; point < pointsPerRing; point++)
+            {
+                int index = point == (pointsPerRing - 1) ? 0 : point;
+                path.Add(new MapPoint(-170.123456 + (ring * 3.25) + (index * 0.017291),
+                    55.987654 + (ring * 1.5) + (index * 0.009137)));
+            }
+
+            rings.Add(path);
+        }
+
+        return new Polygon(rings, new SpatialReference(4326));
+    }
+
+    // A Blazor Server hub accepts at most this many bytes in one message by default.
+    private const int HubReceiveLimitBytes = 32 * 1024;
+
+    private static void AssertPolygonIntact(PopupTemplateCreatorEvent received, Graphic sent, int ringCount,
+        int pointsPerRing, bool expectOverHubLimit)
+    {
+        Assert.AreEqual(sent.Id, received.Graphic.Id, "The callback must receive the clicked graphic.");
+        Polygon expected = BuildStatePolygon(ringCount, pointsPerRing);
+        Polygon actual = (Polygon)received.Graphic.Geometry!;
+        Assert.AreEqual(4326, actual.SpatialReference?.Wkid, "The spatial reference must arrive.");
+        Assert.HasCount(ringCount, actual.Rings!, "Every ring must arrive.");
+
+        for (int ring = 0; ring < ringCount; ring++)
+        {
+            Assert.HasCount(pointsPerRing, actual.Rings[ring], $"Ring {ring} lost points.");
+
+            for (int point = 0; point < pointsPerRing; point++)
+            {
+                Assert.AreEqual(expected.Rings![ring][point][0], actual.Rings[ring][point][0], 1e-9);
+                Assert.AreEqual(expected.Rings[ring][point][1], actual.Rings[ring][point][1], 1e-9);
+            }
+        }
+
+        // The size claim is about what this delegate received: the compact UTF-8 JSON of the received coordinates
+        // alone, without the rest of the event, is over the limit for the large fixture and far under it for the small.
+        int coordinateBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(
+            actual.Rings.Select(ring => ring.Select(point => new[] { point[0], point[1] }))).Length;
+
+        if (expectOverHubLimit)
+        {
+            Assert.IsGreaterThan(HubReceiveLimitBytes, coordinateBytes,
+                "The large fixture's coordinates must not fit in one hub message.");
+        }
+        else
+        {
+            Assert.IsLessThan(HubReceiveLimitBytes / 4, coordinateBytes, "The small control must be small.");
+        }
+
+        Assert.AreEqual(43, Convert.ToInt32(received.Graphic.Attributes["school_count"]),
+            "A numeric attribute must arrive as a number.");
+    }
+}

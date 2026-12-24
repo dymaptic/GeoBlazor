@@ -1,0 +1,69 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    private readonly List<Bin> _bins =
+    [
+        new(count: 4, minValue: 0, maxValue: 10),
+        new(count: 14, minValue: 10.1, maxValue: 20),
+        new(count: 9, minValue: 20.1, maxValue: 30),
+        new(count: 34, minValue: 30.1, maxValue: 40),
+        new(count: 351, minValue: 40.1, maxValue: 50),
+        new(count: 100, minValue: 50.1, maxValue: 60),
+        new(count: 1, minValue: 60.1, maxValue: 70)
+    ];
+
+    private readonly List<HistogramDataLine> _dataLines =
+    [
+        new(Value: 45, Label: "Target")
+    ];
+
+    [TestMethod]
+    public async Task TestHistogramWidgetSendsItsDataToTheElement(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisLightGray" />
+                    </Basemap>
+                </Map>
+                <HistogramWidget Position="OverlayPosition.BottomLeft"
+                                 Label="Poverty rate by county"
+                                 Bins="_bins"
+                                 Min="0"
+                                 Max="70"
+                                 Average="34.5"
+                                 StandardDeviation="12.8"
+                                 Layout="WidgetLayout.Horizontal"
+                                 DataLines="_dataLines" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-histogram");
+
+        // Neither the bins nor the statistics have an attribute to render into; they reach the element only
+        // through the widget build path, which is what this test covers.
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyCount",
+            args: ["arcgis-histogram", "bins", 7]);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-histogram", "min", 0d]);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-histogram", "max", 70d]);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-histogram", "average", 34.5d]);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-histogram", "standardDeviation", 12.8d]);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyCount",
+            args: ["arcgis-histogram", "dataLines", 1]);
+    }
+}

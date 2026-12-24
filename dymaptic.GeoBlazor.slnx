@@ -1,0 +1,28 @@
+﻿<Solution>
+    <Configurations>
+        <BuildType Name="Debug" />
+        <BuildType Name="Release" />
+        <BuildType Name="SourceGen Highlighting" />
+    </Configurations>
+    <Folder Name="/src/">
+        <Project Path="src/dymaptic.GeoBlazor.Analyzers/dymaptic.GeoBlazor.Analyzers.csproj" />
+        <Project Path="src/dymaptic.GeoBlazor.Analyzers.Internal/dymaptic.GeoBlazor.Analyzers.Internal.csproj" />
+        <Project Path="src/dymaptic.GeoBlazor.ESBuild/dymaptic.GeoBlazor.ESBuild.csproj" />
+        <Project Path="src/dymaptic.GeoBlazor.SourceGenerator.Shared/dymaptic.GeoBlazor.SourceGenerator.Shared.csproj" />
+        <Project Path="src/dymaptic.GeoBlazor.SourceGenerator/dymaptic.GeoBlazor.SourceGenerator.csproj" />
+        <Project Path="src/dymaptic.GeoBlazor/dymaptic.GeoBlazor.csproj" />
+    </Folder>
+    <Folder Name="/test/">
+        <Project Path="test/dymaptic.GeoBlazor.Test.Automation.SourceGeneration/dymaptic.GeoBlazor.Test.Automation.SourceGeneration.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.SourceGenerator.Tests/dymaptic.GeoBlazor.SourceGenerator.Tests.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.Test.Automation/dymaptic.GeoBlazor.Test.Automation.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.Test.Blazor.Shared/dymaptic.GeoBlazor.Test.Blazor.Shared.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.Test.Unit/dymaptic.GeoBlazor.Test.Unit.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp.Client/dymaptic.GeoBlazor.Test.WebApp.Client.csproj" />
+        <Project Path="test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp.csproj" />
+    </Folder>
+    <Folder Name="/templates/">
+        <Project Path="templates/dymaptic.GeoBlazor.Templates.csproj" />
+    </Folder>
+
+</Solution>

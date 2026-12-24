@@ -1,0 +1,148 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+
+@code {
+
+    // Pro #243: point, line and polygon CIM symbols built in C# are accepted by the ArcGIS SDK when they are
+    // added to a map. The matching JSON round trip is covered by CIMSymbolRoundTripTests in the unit project.
+    [TestMethod]
+    public async Task TestCanDrawCimPointLineAndPolygonSymbols(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler"
+                                       Longitude="-118.82" Latitude="34.01" Zoom="13">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisLightGray"/>
+                                     </Basemap>
+                                     <GraphicsLayer @ref="layer"/>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        CIMSymbol pointSymbol = new(data: new CIMSymbolReference(
+            symbol: new CIMPointSymbol(symbolLayers:
+            [
+                new CIMPictureMarker(url: "https://static.arcgis.com/images/Symbols/Basic/RedStickpin.png", size: 32)
+            ])));
+
+        CIMSymbol lineSymbol = new(data: new CIMSymbolReference(
+            symbol: new CIMLineSymbol(symbolLayers:
+            [
+                new CIMSolidStroke(color: [0, 112, 255, 255], width: 4, capStyle: CIMLineCapStyle.Round,
+                    joinStyle: CIMLineJoinStyle.Round)
+            ])));
+
+        CIMSymbol polygonSymbol = new(data: new CIMSymbolReference(
+            symbol: new CIMPolygonSymbol(symbolLayers:
+            [
+                new CIMSolidStroke(color: [20, 60, 20, 255], width: 2),
+                new CIMSolidFill(color: [76, 230, 0, 160])
+            ])));
+
+        await layer!.Add(
+        [
+            new Graphic(new Point(-118.8215, 34.0140), pointSymbol),
+            new Graphic(new Polyline([
+                new MapPath(new MapPoint(-118.83, 34.005), new MapPoint(-118.8215, 34.009),
+                    new MapPoint(-118.81, 34.004))
+            ]), lineSymbol),
+            new Graphic(new Polygon([
+                new MapPath(new MapPoint(-118.825, 34.02), new MapPoint(-118.805, 34.022),
+                    new MapPoint(-118.8, 34.017), new MapPoint(-118.825, 34.02))
+            ]), polygonSymbol)
+        ]);
+
+        Assert.AreEqual(3, layer.Graphics.Count);
+        Assert.IsTrue(layer.Graphics.All(g => g.Symbol is CIMSymbol), "Each graphic should keep its CIMSymbol.");
+    }
+
+    // The test above asserts on the C# side, which a Graphic keeps whether or not its symbol reached ArcGIS.
+    // This one reads the symbol back out of the map: ArcGIS must hold a real esri/symbols/CIMSymbol whose
+    // data is the CIMSymbolReference the C# records serialized, layers and RGBA colors included. It is the
+    // rendering half of Pro #243.
+    [TestMethod]
+    public async Task TestCimSymbolDataReachesTheJsSymbol(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler"
+                                       Longitude="-118.82" Latitude="34.01" Zoom="13">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisLightGray"/>
+                                     </Basemap>
+                                     <GraphicsLayer @ref="layer"/>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        CIMSymbol lineSymbol = new(data: new CIMSymbolReference(
+            symbol: new CIMLineSymbol(symbolLayers:
+            [
+                new CIMSolidStroke(color: [0, 112, 255, 255], width: 4, capStyle: CIMLineCapStyle.Round,
+                    joinStyle: CIMLineJoinStyle.Round)
+            ])));
+
+        await layer!.Add(new Graphic(new Polyline([
+            new MapPath(new MapPoint(-118.83, 34.005), new MapPoint(-118.8215, 34.009),
+                new MapPoint(-118.81, 34.004))
+        ]), lineSymbol));
+
+        await AssertJavaScript("cimSymbolAsserts.assertLayerGraphicsCarryCimSymbols", args: [layer.Id, 1]);
+        await AssertJavaScript("cimSymbolAsserts.assertFirstSymbolLayerColor",
+            args: [layer.Id, 0, new[] { 0, 112, 255, 255 }]);
+    }
+
+    // The write path a CIM symbol on a Graphic takes. buildJsSymbol's 'cim' arm builds the symbol and registers it
+    // under the component's id, so a later SetData resolves to the object the map draws. Before that arm existed the
+    // symbol crossed as sanitized JSON, ArcGIS autocast it into an instance of its own, and SetData reached nothing.
+    [TestMethod]
+    public async Task TestSetDataOnAGraphicsCimSymbolReachesTheLiveSymbol(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler"
+                                       Longitude="-118.82" Latitude="34.01" Zoom="13">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisLightGray"/>
+                                     </Basemap>
+                                     <GraphicsLayer @ref="layer"/>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+
+        CIMSymbol lineSymbol = new(data: new CIMSymbolReference(
+            symbol: new CIMLineSymbol(symbolLayers:
+            [
+                new CIMSolidStroke(color: [0, 112, 255, 255], width: 4)
+            ])));
+
+        await layer!.Add(new Graphic(new Polyline([
+            new MapPath(new MapPoint(-118.83, 34.005), new MapPoint(-118.8215, 34.009),
+                new MapPoint(-118.81, 34.004))
+        ]), lineSymbol));
+
+        // The map must be drawing the payload before the change is attempted, or the second assert could pass on
+        // the first payload alone.
+        await AssertJavaScript("cimSymbolAsserts.assertFirstSymbolLayerColor",
+            args: [layer.Id, 0, new[] { 0, 112, 255, 255 }]);
+
+        await lineSymbol.SetData(new CIMSymbolReference(symbol: new CIMLineSymbol(symbolLayers:
+        [
+            new CIMSolidStroke(color: [255, 0, 0, 255], width: 6)
+        ])));
+
+        await AssertJavaScript("cimSymbolAsserts.assertFirstSymbolLayerColor",
+            args: [layer.Id, 0, new[] { 255, 0, 0, 255 }]);
+    }
+}

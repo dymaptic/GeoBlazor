@@ -1,0 +1,55 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // The V5 release notes warn that styling which targeted the old widget DOM, such as .esri-* class selectors,
+    // may not match the web components because they render their own markup. These tests put a real app-level
+    // stylesheet rule in wwwroot/css/site.css and read the computed style off the shadow-root targets. The probe
+    // proves the rule matches an ordinary light-DOM element, so a miss inside the widget is shadow encapsulation,
+    // not a missing or misspelled rule.
+
+    [TestMethod]
+    public async Task TestLegacyEsriClassRulesDoNotReachWidgetShadowDom(Action renderHandler)
+    {
+        await RenderStylingProbe(renderHandler);
+        await AssertJavaScript("widgetStylingAsserts.assertLegacyEsriClassRulesDoNotReachShadowDom");
+    }
+
+    [TestMethod]
+    public async Task TestCustomPropertiesReachWidgetShadowDomAndPartsAreNotExposed(Action renderHandler)
+    {
+        await RenderStylingProbe(renderHandler);
+        await AssertJavaScript("widgetStylingAsserts.assertCustomPropertiesReachShadowDomAndPartsAreNotExposed");
+    }
+
+    private async Task RenderStylingProbe(Action renderHandler, [CallerMemberName] string methodName = "")
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <FeatureLayer Title="Styling Probe Layer"
+                                  Source="_stylingProbeSource"
+                                  GeometryType="FeatureGeometryType.Point"
+                                  ObjectIdField="OBJECTID" />
+                </Map>
+                <LegendWidget Position="OverlayPosition.TopRight" />
+                <SearchWidget Position="OverlayPosition.TopLeft" />
+            </MapView>, methodName);
+
+        await WaitForMapToRender(methodName);
+    }
+
+    // A local feature layer gives the legend a deterministic heading without depending on an external feed.
+    private readonly List<Graphic> _stylingProbeSource =
+    [
+        new(new Point(0, 0),
+            new SimpleMarkerSymbol(new Outline(new MapColor("white"), 1), new MapColor(20, 130, 200)),
+            attributes: new AttributesDictionary(new Dictionary<string, object?> { { "OBJECTID", 1 } }))
+    ];
+}

@@ -1,0 +1,98 @@
+@using dymaptic.GeoBlazor.Components.Logic
+@using dymaptic.GeoBlazor.Results
+@inherits TestRunnerBase
+@attribute [TestCategory(nameof(LogicComponent))]
+@attribute [TestCategory(nameof(LogicComponent))]
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [Inject]
+    public required PieChartGenerator PieChartGenerator { get; set; }
+
+    [TestMethod]
+    public async Task TestCreateRendererWithAttributes(Action renderHandler,
+            Action<LayerViewCreateEvent> onLayerViewCreateHandler)
+    {
+        FeatureLayer? layer = null;
+        MapView? mapView = null;
+
+        // Create a layer with numeric fields for pie chart
+        AddMapRenderFragment(@<MapView @ref="mapView"
+                                       class="map-view"
+                                       OnViewRendered="renderHandler"
+                                       OnViewLayerviewCreate="onLayerViewCreateHandler">
+                                 <Map>
+                                     <Basemap>
+                                         <BasemapStyle Name="BasemapStyleName.ArcgisTopographic"/>
+                                     </Basemap>
+                                     <FeatureLayer @ref="layer"
+                                                   Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/USA_County_Crops_2007/FeatureServer/0"/>
+                                 </Map>
+                             </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<FeatureLayer>();
+
+        Assert.IsNotNull(layer);
+        Assert.IsNotNull(mapView);
+
+        // Using population fields from the census layer
+        List<PieChartCreateRendererParamsAttributes> attributes =
+        [
+                new("M217_07", "Vegetables"),
+                new("M188_07", "Cotton"),
+                new("M172_07", "Wheat"),
+                new("M193_07", "Soybeans"),
+                new("M163_07", "Corn")
+        ];
+
+        // Create the pie chart renderer
+        PieChartRendererResult result = await PieChartGenerator.CreateRenderer(layer,
+                attributes,
+                PieChartShape.Donut,
+                includeSizeVariable: true,
+                sizeOptimizationEnabled: true);
+
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(result.Renderer);
+    }
+
+    [TestMethod]
+    public async Task TestCreateRendererForClustering(Action renderHandler,
+            Action<LayerViewCreateEvent> onLayerViewCreateHandler)
+    {
+        // Create a layer with a UniqueValueRenderer for clustering
+        AddMapRenderFragment(@<MapView Class="map-view"
+                                       OnViewRendered="renderHandler"
+                                       OnViewLayerviewCreate="onLayerViewCreateHandler">
+                                 <WebMap>
+                                     <PortalItem PortalItemId="433b5f7f524a4d1ebf3a9f8e1bd49ee0"/>
+                                 </WebMap>
+                                 <MapViewConstraints SnapToZoom="false"/>
+                                 <HomeWidget Position="OverlayPosition.TopLeft"/>
+                                 <ExpandWidget Position="OverlayPosition.TopLeft"
+                                               ExpandIcon="list-bullet"
+                                               Expanded="true">
+                                     <LegendWidget/>
+                                 </ExpandWidget>
+                             </MapView>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<FeatureLayer>();
+        FeatureLayer layer = (FeatureLayer)createEvent.Layer!;
+
+        Assert.IsNotNull(layer);
+
+        // Create a pie chart renderer for clustering based on the layer's renderer
+        PieChartClusterRendererResult result = await PieChartGenerator.CreateRendererForClustering(layer,
+                PieChartShape.Donut,
+                defaultSymbolEnabled: true);
+
+        Assert.IsNotNull(result);
+        Assert.IsNotNull(result.Renderer);
+    }
+
+}

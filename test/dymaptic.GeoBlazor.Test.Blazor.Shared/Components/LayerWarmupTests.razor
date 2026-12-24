@@ -1,0 +1,214 @@
+@using Action = System.Action
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    private readonly string _wcsLayerURL =
+        "https://sampleserver6.arcgisonline.com/arcgis/services/ScientificData/SeaTemperature/ImageServer/WCSServer";
+
+    private readonly RasterBandStatistics _wcsLayerStatistics = new(Max: 37, Min: -3, Stddev: 1);
+
+    // GeoBlazor issue #1209: Layer.Load() on a layer declared outside MapView is a warm-up. Its read-back must not
+    // replace the properties the markup declared with the service's defaults.
+    [TestMethod]
+    public async Task TestLoadWarmupPreservesDeclaredRendererAndDimensions(Action renderHandler)
+    {
+        MapView? view = null;
+        WCSLayer? blackAndWhiteLayer = null;
+        WCSLayer? colorizedLayer = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisLightGrayBase" />
+                        </Basemap>
+                    </Map>
+                </MapView>
+                <WCSLayer @ref="blackAndWhiteLayer"
+                          Opacity="0.5"
+                          Title="Sea temperature - sea level"
+                          Url="@_wcsLayerURL" />
+                <WCSLayer @ref="colorizedLayer"
+                          Opacity="0.5"
+                          Title="Sea temperature - sea level"
+                          Url="@_wcsLayerURL">
+                    <RasterStretchRenderer StretchType="RasterStretchType.StandardDeviation"
+                                           NumberOfStandardDeviations="3"
+                                           CustomStatistics="@([_wcsLayerStatistics])">
+                        <MultipartColorRamp>
+                            <AlgorithmicColorRamp Algorithm="ColorRampAlgorithmType.Hsv"
+                                                  FromColor="@(new MapColor(0, 0, 255))"
+                                                  ToColor="@(new MapColor(0, 255, 255))" />
+                            <AlgorithmicColorRamp Algorithm="ColorRampAlgorithmType.Hsv"
+                                                  FromColor="@(new MapColor(0, 255, 255))"
+                                                  ToColor="@(new MapColor(255, 255, 0))" />
+                            <AlgorithmicColorRamp Algorithm="ColorRampAlgorithmType.Hsv"
+                                                  FromColor="@(new MapColor(255, 255, 0))"
+                                                  ToColor="@(new MapColor(255, 0, 0))" />
+                        </MultipartColorRamp>
+                    </RasterStretchRenderer>
+                    <DimensionalDefinition DimensionName="StdZ"
+                                           VariableName="water_temp"
+                                           Values="@(new List<long> { 0 })" />
+                    <DimensionalDefinition DimensionName="Std_Time"
+                                           VariableName="temperature"
+                                           Values="@(new List<long> { 1396828800000 })" />
+                </WCSLayer>
+            </div>);
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(view);
+        Assert.IsNotNull(blackAndWhiteLayer);
+        Assert.IsNotNull(colorizedLayer);
+        Assert.IsNull(blackAndWhiteLayer.Renderer);
+        Assert.IsTrue(blackAndWhiteLayer.MultidimensionalDefinition is null
+            || blackAndWhiteLayer.MultidimensionalDefinition.Count == 0);
+        Assert.IsInstanceOfType<RasterStretchRenderer>(colorizedLayer.Renderer);
+        Assert.AreEqual(2, colorizedLayer.MultidimensionalDefinition?.Count);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await blackAndWhiteLayer.Load(JsRuntime, JsModuleManager, cts.Token);
+        await colorizedLayer.Load(JsRuntime, JsModuleManager, cts.Token);
+
+        Assert.IsNull(blackAndWhiteLayer.Renderer,
+            "Load() replaced an undeclared renderer with the service's default renderer.");
+        Assert.IsTrue(blackAndWhiteLayer.MultidimensionalDefinition is null
+                || blackAndWhiteLayer.MultidimensionalDefinition.Count == 0,
+            "Load() replaced undeclared dimensional definitions with the service's defaults.");
+
+        RasterStretchRenderer? renderer = colorizedLayer.Renderer as RasterStretchRenderer;
+        Assert.IsNotNull(renderer);
+        Assert.AreEqual(RasterStretchType.StandardDeviation, renderer.StretchType,
+            "Load() replaced the declared stretch type.");
+        Assert.AreEqual(3, renderer.NumberOfStandardDeviations,
+            "Load() replaced the declared number of standard deviations.");
+        Assert.AreEqual(1, renderer.CustomStatistics?.Count,
+            "Load() replaced the declared custom statistics.");
+        Assert.AreEqual(2, colorizedLayer.MultidimensionalDefinition?.Count,
+            "Load() replaced the declared dimensional definitions.");
+        CollectionAssert.AreEqual(
+            new[] { "StdZ", "Std_Time" },
+            colorizedLayer.MultidimensionalDefinition!.Select(d => d.DimensionName).ToArray(),
+            "Load() changed the declared dimensional definition names.");
+    }
+
+    // GeoBlazor issue #1209: Load() must still deliver the service metadata callers rely on when the page did not
+    // declare it, while keeping a declared renderer.
+    [TestMethod]
+    public async Task TestLoadWarmupFillsServiceMetadataAndKeepsDeclaredRenderer(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView class="map-view" OnViewRendered="renderHandler">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisLightGrayBase" />
+                        </Basemap>
+                    </Map>
+                </MapView>
+                <FeatureLayer @ref="layer"
+                              Url="https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer/2">
+                    <SimpleRenderer>
+                        <SimpleFillSymbol Color="@(new MapColor(12, 34, 56))" />
+                    </SimpleRenderer>
+                </FeatureLayer>
+            </div>);
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(layer);
+        Assert.IsNull(layer.FullExtent);
+        Assert.IsNull(layer.Title);
+        Assert.IsNull(layer.Fields);
+        Assert.IsNull(layer.ArcGISLayerId);
+        Assert.IsNull(layer.SpatialReference);
+        Renderer? declaredRenderer = layer.Renderer;
+        Assert.IsInstanceOfType<SimpleRenderer>(declaredRenderer);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await layer.Load(JsRuntime, JsModuleManager, cts.Token);
+
+        Assert.IsNotNull(layer.FullExtent, "Load() did not fill service FullExtent metadata.");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(layer.Title), "Load() did not fill service Title metadata.");
+        Assert.IsNotNull(layer.Fields, "Load() did not fill service Fields metadata.");
+        Assert.IsTrue(layer.Fields.Count > 0, "Load() returned an empty Fields list for a service FeatureLayer.");
+        Assert.IsFalse(string.IsNullOrWhiteSpace(layer.ArcGISLayerId),
+            "Load() did not fill service ArcGISLayerId metadata.");
+        Assert.IsNotNull(layer.SpatialReference, "Load() did not fill service SpatialReference metadata.");
+        Assert.AreSame(declaredRenderer, layer.Renderer, "Load() replaced the declared renderer.");
+    }
+
+    // GeoBlazor issue #1209: warming a layer with Load() before adding it must not stop a later RemoveLayer from
+    // removing the layer from the ArcGIS map, in either render mode.
+    [TestMethod]
+    public async Task TestWarmedLayerCanBeRemoved(Action renderHandler)
+    {
+        MapView? view = null;
+        WCSLayer? blackAndWhiteLayer = null;
+        WCSLayer? colorizedLayer = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView @ref="view" class="map-view" OnViewRendered="renderHandler">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisLightGrayBase" />
+                        </Basemap>
+                    </Map>
+                </MapView>
+                <WCSLayer @ref="blackAndWhiteLayer"
+                          Opacity="0.5"
+                          Title="Sea temperature - sea level"
+                          Url="@_wcsLayerURL" />
+                <WCSLayer @ref="colorizedLayer"
+                          Opacity="0.5"
+                          Title="Sea temperature - sea level"
+                          Url="@_wcsLayerURL">
+                    <RasterStretchRenderer StretchType="RasterStretchType.StandardDeviation"
+                                           NumberOfStandardDeviations="3"
+                                           CustomStatistics="@([_wcsLayerStatistics])" />
+                    <DimensionalDefinition DimensionName="StdZ"
+                                           VariableName="water_temp"
+                                           Values="@(new List<long> { 0 })" />
+                </WCSLayer>
+            </div>);
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(view);
+        Assert.IsNotNull(blackAndWhiteLayer);
+        Assert.IsNotNull(colorizedLayer);
+
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        // The sample warms up the layers when the map renders and lets the user click add while that is still
+        // running. Reproduce the same overlap: start the add first so its map render enters JavaScript and starts
+        // building the layer, then start the warm-up while that build is still in flight.
+        await view.AddLayer(colorizedLayer);
+        await Task.Delay(50);
+
+        Task warmup = colorizedLayer.Load(JsRuntime, JsModuleManager, cts.Token);
+
+        await AssertJavaScript("assertMapLayerCount", args: 1);
+        await warmup;
+        await Task.Delay(1000);
+        await view.RemoveLayer(colorizedLayer);
+        await AssertJavaScript("assertMapLayerCount", args: 0);
+
+        // Also start the warm-up and the add together. blackAndWhiteLayer was not loaded above, so its Load() really
+        // races this add: the warm-up begins building the JavaScript layer before the add arrives, so the add sees an
+        // in-flight build and must attach that same layer to the map.
+        Task overlappingLoad = blackAndWhiteLayer.Load(JsRuntime, JsModuleManager, cts.Token);
+        await Task.Delay(10);
+        await view.AddLayer(blackAndWhiteLayer);
+        await overlappingLoad;
+        await AssertJavaScript("assertMapLayerCount", args: 1);
+        await Task.Delay(1000);
+        await view.RemoveLayer(blackAndWhiteLayer);
+        await AssertJavaScript("assertMapLayerCount", args: 0);
+    }
+}

@@ -1,0 +1,62 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<PropertyGroup>
+		<PackageId>dymaptic.GeoBlazor.Templates</PackageId>
+		<Title>GeoBlazor Project Templates</Title>
+		<PackageVersion>$(GeoBlazorVersion)</PackageVersion>
+		<Version>$(GeoBlazorVersion)</Version>
+		<PackageLicenseExpression>MIT</PackageLicenseExpression>
+		<Company>dymaptic</Company>
+		<Copyright>©$([System.DateTime]::Now.Year) by dymaptic</Copyright>
+		<Authors>dymaptic, Tim Purdum</Authors>
+		<Description>Project templates for GeoBlazor</Description>
+		<PackageTags>dotnet-new;templates;geoblazor;gis</PackageTags>
+		<RepositoryUrl>https://github.com/dymaptic/GeoBlazor</RepositoryUrl>
+		<PackageProjectUrl>https://geoblazor.com</PackageProjectUrl>
+		<RepositoryType>git</RepositoryType>
+		<PackageIcon>GeoBlazor_Logo.png</PackageIcon>
+		<!-- Keep package type as 'Template' to show the package as a template package on nuget.org and make your template available in dotnet new search.-->
+		<PackageType>Template</PackageType>
+        <TargetFramework>net10.0</TargetFramework>
+		<IncludeContentInPack>true</IncludeContentInPack>
+		<IncludeBuildOutput>false</IncludeBuildOutput>
+		<ContentTargetFolders>content</ContentTargetFolders>
+		<NoWarn>$(NoWarn);NU5128</NoWarn>
+		<NoDefaultExcludes>true</NoDefaultExcludes>
+		<PackageReadmeFile>PackageREADME.md</PackageReadmeFile>
+		<GeneratePackageOnBuild Condition="$(Configuration) == 'RELEASE'">true</GeneratePackageOnBuild>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<None Include="GeoBlazor_Logo.png" Pack="true" PackagePath="" />
+        <PackageReference Include="Microsoft.AspNetCore.Components" Version="10.0.16"/>
+        <PackageReference Include="Microsoft.AspNetCore.Http" Version="2.3.14"/>
+        <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.14"/>
+        
+		<PackageReference Include="Microsoft.TemplateEngine.Tasks" Version="*" PrivateAssets="all" IsImplicitlyDefined="true" />
+		<Content Include="content\**\*" Exclude="content\**\bin\**;content\**\obj\**;content\.vs\**" />
+		<Compile Remove="**\*" />
+		<None Include="PackageREADME.md" Pack="true" PackagePath="" />
+		<!-- Bootstrap and Open Sans are redistributed as template content, so the notice ships with this package. -->
+		<None Include="THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+		<!-- dotnet new treats each content/<Template> folder as one template and copies it into the generated
+		     application, so the notice also ships inside every template folder to land at the generated project
+		     root. -->
+		<None Include="THIRD-PARTY-NOTICES.md"
+			Pack="true"
+			PackagePath="content\content\GeoBlazorMaui\"
+			Visible="false" />
+		<None Include="THIRD-PARTY-NOTICES.md"
+			Pack="true"
+			PackagePath="content\content\GeoBlazorMauiAndWeb\"
+			Visible="false" />
+		<None Include="THIRD-PARTY-NOTICES.md"
+			Pack="true"
+			PackagePath="content\content\GeoBlazorWebApp\"
+			Visible="false" />
+		<None Include="THIRD-PARTY-NOTICES.md"
+			Pack="true"
+			PackagePath="content\content\GeoBlazorWebAssemblyStandalone\"
+			Visible="false" />
+	</ItemGroup>
+</Project>

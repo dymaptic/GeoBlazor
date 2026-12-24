@@ -1,0 +1,169 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Regression coverage for GeoBlazor issue #1181: a SketchViewModel nested in a SketchWidget was built with the
+    // widget's layer id, which is null when the widget has no layer. Here the view model owns the only graphics
+    // layer, so the generated builder must give it its own layer id. That supplied id is also what lets the start
+    // state register the graphic before it has a shape, which in turn pins the shared completed-shape re-send in
+    // createEvent.ts: removing that re-send leaves C# holding the empty start geometry and the final ring never
+    // arrives.
+    [TestMethod]
+    public async Task TestNestedSketchViewModelReportsAgainstItsOwnLayer(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        SketchViewModel? viewModel = null;
+        SketchCreateEventState completedState = SketchCreateEventState.Start;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget" Position="OverlayPosition.TopRight">
+                    <SketchViewModel @ref="viewModel"
+                                     Layer="@layer"
+                                     OnCreate="@(createEvent => ReadCreateEvent(createEvent))" />
+                </SketchWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(widget);
+        Assert.IsNotNull(layer);
+        Assert.IsNotNull(viewModel);
+
+        string report = string.Empty;
+
+        try
+        {
+            report = await DispatchViewModelCreateDraw(viewModel!.Id, layer!.Id);
+            await WaitForCondition(() => RingCount(layer) == 5,
+                $"The finished five-point ring never reached Graphics on the nested SketchViewModel. "
+                + $"Driver report: {report}", timeoutInSeconds: 120);
+
+            using JsonDocument parsed = JsonDocument.Parse(report);
+            string? builderLayerId = parsed.RootElement.GetProperty("builderLayerId").GetString();
+            Assert.AreEqual(layer.Id.ToString(), builderLayerId,
+                "The generated builder must build a nested SketchViewModel with its own layer id, not the parent "
+                + $"widget's null layer id. Driver report: {report}");
+
+            Assert.AreEqual(1, layer.Graphics.Count,
+                "The completing create refreshes the graphic the start state registered instead of adding a second "
+                + $"one. Driver report: {report}");
+            Assert.AreEqual(SketchCreateEventState.Complete, completedState,
+                $"The completing view-model state never reached the C# handler. Driver report: {report}");
+
+            string callsReport = await CollectCreateDrawCalls();
+            Assert.AreEqual(2, RegisterGraphicCalls(callsReport),
+                "The draw registers the graphic at its start state, then the completing create re-sends the "
+                + $"finished shape. A count of one means the shared re-send did not run. Driver report: {callsReport}");
+        }
+        finally
+        {
+            _ = await CollectCreateDrawCalls();
+        }
+
+        Task ReadCreateEvent(CreateEvent createEvent)
+        {
+            if (createEvent.State == SketchCreateEventState.Complete)
+            {
+                completedState = createEvent.State;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // Regression coverage for dymaptic.GeoBlazor.Core#1181: the generated SketchWidget setter ran value.layerId
+    // without a null guard, so SetViewModel(null) threw instead of clearing the nested view model.
+    [TestMethod]
+    public async Task TestSetViewModelNullClearsWithoutError(Action renderHandler)
+    {
+        SketchWidget? widget = null;
+        SketchViewModel? viewModel = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+                <SketchWidget @ref="widget" Position="OverlayPosition.TopRight">
+                    <SketchViewModel @ref="viewModel" />
+                </SketchWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(widget);
+        Assert.IsNotNull(viewModel);
+
+        await widget!.SetViewModel(null);
+
+        Assert.IsNull(widget.ViewModel, "SetViewModel(null) must clear the C# ViewModel property.");
+
+        string state = await ReadSketchWidgetViewModelState(widget.Id);
+        using JsonDocument parsed = JsonDocument.Parse(state);
+        Assert.IsFalse(parsed.RootElement.GetProperty("hasViewModel").GetBoolean(),
+            $"SetViewModel(null) must clear the JavaScript view model without throwing. Driver state: {state}");
+    }
+
+    private static int RingCount(GraphicsLayer layer)
+    {
+        return (layer.Graphics.FirstOrDefault()?.Geometry as Polygon)?.Rings?.FirstOrDefault()?.Count ?? 0;
+    }
+
+    private async Task<string> DispatchViewModelCreateDraw(Guid viewModelId, Guid layerId)
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("dispatchSketchViewModelCreateDraw", viewModelId, layerId);
+    }
+
+    private async Task<string> CollectCreateDrawCalls()
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("collectSketchCalls");
+    }
+
+    private static int RegisterGraphicCalls(string driverReport)
+    {
+        using JsonDocument report = JsonDocument.Parse(driverReport);
+
+        return report.RootElement.GetProperty("calls").EnumerateArray()
+            .Count(call => call.GetString() == "RegisterGraphicFromJs");
+    }
+
+    private async Task<string> ReadSketchWidgetViewModelState(Guid widgetId)
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("readSketchWidgetViewModelState", widgetId);
+    }
+
+    private static async Task WaitForCondition(Func<bool> condition, string failureMessage,
+        int timeoutInSeconds = 10)
+    {
+        var tries = timeoutInSeconds * 10;
+
+        while (tries-- > 0)
+        {
+            if (condition()) return;
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail(failureMessage);
+    }
+}

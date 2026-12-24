@@ -1,0 +1,211 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "dymaptic",
+  "classifications": [
+    "MAUI",
+    "Android",
+    "iOS",
+    "macOS",
+    "Mac Catalyst",
+    "Windows",
+    "Blazor",
+    "Blazor Hybrid",
+    "Mobile",
+    "Mapping",
+    "Location",
+    "Geographic",
+    "Geospatial",
+    "Geolocation",
+    "Geographic Information System",
+    "GIS"
+  ],
+  "identity": "dymaptic.GeoBlazor.Templates.GeoBlazorMauiApp.4.0.0",
+  "groupIdentity": "GeoBlazor Hybrid MAUI App",
+  "precedence": "1000",
+  "name": "GeoBlazor Hybrid MAUI App",
+  "description": "A project for creating a .NET MAUI application for iOS, Android, Mac Catalyst, and WinUI using Blazor Hybrid with the GeoBlazor mapping library.",
+  "shortName": "geoblazor-maui",
+  "tags": {
+    "language": "C#",
+    "type": "project"
+  },
+  "sourceName": "GeoBlazorMaui",
+  "primaryOutputs": [
+    {
+      "condition": "(HostIdentifier != \"dotnetcli\" && HostIdentifier != \"dotnetcli-preview\")",
+      "path": "Components/Pages/Home.razor"
+    },
+    {
+      "path": "GeoBlazorMaui.csproj"
+    }
+  ],
+  "postActions": [
+    {
+      "id": "openInEditor",
+      "condition": "(HostIdentifier != \"dotnetcli\" && HostIdentifier != \"dotnetcli-preview\")",
+      "description": "Opens Components/Pages/Home.razor in the editor.",
+      "manualInstructions": [],
+      "actionId": "84C0DA21-51C8-4541-9940-6CA19AF04EE6",
+      "args": {
+        "files": "0"
+      },
+      "continueOnError": true
+    }
+  ],
+  "sources": [
+    {
+      "source": "./",
+      "target": "./",
+      "copyOnly": [
+        "THIRD-PARTY-NOTICES.md",
+        "**/wwwroot/css/**",
+        "**/*.svg",
+        "**/*.ttf"
+      ]
+    }
+  ],
+  "preferNameDirectory": true,
+  "guids": [],
+  "symbols": {
+    "Framework": {
+      "type": "parameter",
+      "description": "The target framework for the project.",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "net10.0"
+        }
+      ],
+      "defaultValue": "net10.0",
+      "replaces": "DOTNET_TFM"
+    },
+    "applicationId": {
+      "type": "parameter",
+      "description": "Overrides the $(ApplicationId) in the project",
+      "datatype": "string"
+    },
+    "HostIdentifier": {
+      "type": "bind",
+      "binding": "HostIdentifier"
+    },
+    "PhoneProductId": {
+      "type": "generated",
+      "generator": "guid",
+      "replaces": "$guid9$"
+    },
+    "nameToLower": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": {
+        "source": "name",
+        "toLower": true
+      }
+    },
+    "nameToAppId": {
+      "type": "generated",
+      "generator": "regex",
+      "dataType": "string",
+      "parameters": {
+        "source": "nameToLower",
+        "steps": [
+          {
+            "regex": "[^a-z0-9_\\.]",
+            "replacement": ""
+          }
+        ]
+      }
+    },
+    "GeoBlazorMauiParam": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "encode",
+      "replaces": "GeoBlazorMaui"
+    },
+    "defaultAppId": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": {
+        "symbols": [
+          {
+            "type": "const",
+            "value": "com.companyname."
+          },
+          {
+            "type": "ref",
+            "value": "nameToAppId"
+          }
+        ]
+      }
+    },
+    "finalAppId": {
+      "type": "generated",
+      "generator": "coalesce",
+      "parameters": {
+        "sourceVariableName": "applicationId",
+        "fallbackVariableName": "defaultAppId"
+      },
+      "replaces": "com.companyname.geoblazormaui"
+    },
+    "LightOrDark": {
+      "type": "parameter",
+      "datatype": "choice",
+      "choices": [
+        {
+          "choice": "Light",
+          "description": "Light theme"
+        },
+        {
+          "choice": "Dark",
+          "description": "Dark theme"
+        }
+      ],
+      "defaultValue": "Light",
+      "displayName": "ArcGIS _Theme",
+      "description": "The theme to use for importing styles for ArcGIS maps."
+    },
+    "UseDarkTheme": {
+      "type": "computed",
+      "value": "(LightOrDark == \"Dark\")"
+    },
+    "InteractiveAtRoot": {
+      "type": "computed",
+      "value": "(1 == 1)"
+    },
+    "ConfigurationAbstractions": {
+      "type": "generated",
+      "generator": "switch",
+      "replaces": "${ConfigurationAbstractionsVersion}",
+      "parameters": {
+        "evaluator": "C++",
+        "datatype": "string",
+        "cases": [
+          {
+            "condition": "(Framework == \"net10.0\")",
+            "value": "10.0.16"
+          }
+        ]
+      }
+    },
+    "LoggingDebug": {
+      "type": "generated",
+      "generator": "switch",
+      "replaces": "${LoggingDebugVersion}",
+      "parameters": {
+        "evaluator": "C++",
+        "datatype": "string",
+        "cases": [
+          {
+            "condition": "(Framework == \"net10.0\")",
+            "value": "10.0.16"
+          }
+        ]
+      }
+    }
+  },
+  "forms": {
+    "encode": {
+      "identifier": "xmlEncode"
+    }
+  },
+  "defaultName": "GeoBlazorMaui"
+}

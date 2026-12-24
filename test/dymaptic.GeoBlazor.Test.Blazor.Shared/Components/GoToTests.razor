@@ -1,0 +1,112 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Every test starts the view over the Gulf of Guinea at world zoom, so a goTo target that
+    // never reaches ArcGIS leaves the center far away from the expected location.
+    private const double StartLongitude = 0;
+    private const double StartLatitude = 0;
+    private const int StartZoom = 2;
+
+    [TestMethod]
+    public async Task TestGoToPointTargetMovesView(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="renderHandler"
+                      Longitude="StartLongitude" Latitude="StartLatitude" Zoom="StartZoom">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // Geometry branch: dispatches on `type === 'point'`.
+        await view!.GoTo(new Point(-74.0059, 40.7127), new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-74.0059, 40.7127, 0.05]);
+    }
+
+    [TestMethod]
+    public async Task TestGoToExtentTargetMovesAndZoomsView(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="renderHandler"
+                      Longitude="StartLongitude" Latitude="StartLatitude" Zoom="StartZoom">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        double? startScale = await view!.GetScale();
+        Assert.IsNotNull(startScale);
+
+        // Geometry branch: dispatches on `type === 'extent'`.
+        Extent extent = new(xmax: -104.8, xmin: -105.2, ymax: 39.8, ymin: 39.6,
+            spatialReference: new SpatialReference(4326));
+        await view!.GoTo(extent, new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [-105.0, 39.7, 0.1]);
+
+        double? endScale = await view!.GetScale();
+        Assert.IsNotNull(endScale);
+        Assert.IsLessThan(startScale.Value, endScale.Value,
+            "goTo(Extent) should have zoomed the view in to fit the extent.");
+    }
+
+    [TestMethod]
+    public async Task TestGoToGraphicTargetMovesView(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="renderHandler"
+                      Longitude="StartLongitude" Latitude="StartLatitude" Zoom="StartZoom">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // Graphic branch: dispatches on the presence of geometry/symbol/attributes. The graphic is
+        // deliberately NOT added to the view, so it has no cached JS object and must be marshalled
+        // through buildJsGoToTarget rather than resolved from arcGisObjectRefs.
+        Graphic graphic = new(new Point(139.6917, 35.6895),
+            new SimpleMarkerSymbol(color: new MapColor("green")));
+        await view!.GoTo(graphic, new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [139.6917, 35.6895, 0.05]);
+    }
+
+    [TestMethod]
+    public async Task TestGoToViewpointTargetMovesView(Action renderHandler)
+    {
+        MapView? view = null;
+        AddMapRenderFragment(
+            @<MapView @ref="view" Class="map-view" OnViewRendered="renderHandler"
+                      Longitude="StartLongitude" Latitude="StartLatitude" Zoom="StartZoom">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+
+        // Viewpoint branch: dispatches on the presence of targetGeometry/scale/rotation.
+        Viewpoint viewpoint = new(targetGeometry: new Point(151.2093, -33.8688), scale: 500000);
+        await view!.GoTo(viewpoint, new GoToOptions2D(Animate: false, Duration: null, Easing: null, MaxDuration: null, SpeedFactor: null));
+
+        await AssertJavaScript("goToAsserts.assertViewCenteredOn", args: [151.2093, -33.8688, 0.05]);
+    }
+}

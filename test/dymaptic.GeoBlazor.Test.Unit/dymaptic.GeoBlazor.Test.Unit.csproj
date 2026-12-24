@@ -1,0 +1,61 @@
+<Project Sdk="MSTest.Sdk/4.0.2">
+
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <UserSecretsId>ab458f16-6a20-47f6-bce7-62a029ccefa3</UserSecretsId>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="Microsoft.CodeAnalysis.Analyzers" Version="5.6.0">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0"/>
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0"/>
+        <PackageReference Include="AngleSharp" Version="1.6.0" />
+        <PackageReference Include="bunit" Version="2.7.2" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.EnvironmentVariables" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.16" />
+        <PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.16"/>
+        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1"/>
+        <PackageReference Include="NSubstitute" Version="6.0.0" />
+        <PackageReference Include="Microsoft.Playwright" Version="1.61.0" />
+        <PackageReference Include="Microsoft.Playwright.MSTest" Version="1.61.0"/>
+        <PackageReference Include="coverlet.collector" Version="10.1.1">
+            <PrivateAssets>all</PrivateAssets>
+            <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+        </PackageReference>
+        <PackageReference Update="Microsoft.Testing.Extensions.CodeCoverage" Version="18.3.2"/>
+    </ItemGroup>
+
+    <!-- The web stage's accounting rules are shared source rather than a project reference: the
+         automation project is an MSTest.Sdk runner with Playwright, the test app, Docker and a browser pool
+         behind its AssemblyInitialize, so a test for a pure rule could not run without all of that. -->
+    <ItemGroup>
+      <Compile Include="..\dymaptic.GeoBlazor.Test.Automation\WebTestAccounting.cs" Link="WebTestAccounting.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+      <None Update="Portal.json">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+      <None Update="WFSCapabilities.json">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+      <None Update="SeaTemperatureMultidimensionalInfo.json">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+      <!-- The generator rewrites this file while the Core project compiles, which precedes this copy, so the
+           test always reads the schema the current source produces. -->
+      <None Include="..\..\src\dymaptic.GeoBlazor\Scripts\geoblazorProto.ts" Link="geoblazorProto.ts">
+        <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      </None>
+    </ItemGroup>
+
+    <ItemGroup>
+      <ProjectReference Include="..\..\build-tools\utilities\Utilities.csproj" />
+      <ProjectReference Include="..\..\src\dymaptic.GeoBlazor\dymaptic.GeoBlazor.csproj" />
+    </ItemGroup>
+
+</Project>

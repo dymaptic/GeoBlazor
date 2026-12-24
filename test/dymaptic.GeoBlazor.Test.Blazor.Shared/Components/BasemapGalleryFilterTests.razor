@@ -1,0 +1,132 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    /// <summary>
+    ///     A <see cref="BasemapGalleryWidget" /> whose <see cref="PortalBasemapsSource" /> filters through a .NET
+    ///     delegate. ArcGIS runs the filter as <c>items.map(filter)</c>, so every basemap starts one callback at the
+    ///     same time and each callback is handed the whole array. The proof is what .NET received and what ArcGIS
+    ///     kept: one invocation per basemap, each with its own item and index, the same ordered array every time, one
+    ///     stable id per basemap, and the delegate's answers applied. A later refresh on the same circuit then runs
+    ///     the filter again, which shows the connection survived the first batch.
+    /// </summary>
+    [TestMethod]
+    public async Task TestBasemapGalleryFilterFunctionRunsThroughBlazor(Action renderHandler)
+    {
+        object sync = new();
+        List<FilterInvocation> invocations = [];
+        MapView? mapView = null;
+        BasemapGalleryWidget? gallery = null;
+
+        // keep the even positions, so the returned selection is checkable against the array
+        Task<bool> Filter(Basemap item, int index, IReadOnlyCollection<Basemap> array)
+        {
+            lock (sync)
+            {
+                invocations.Add(new FilterInvocation(item.Id, item.Title, index,
+                    array.Select(b => b.Id).ToArray(), array.Select(b => b.Title).ToArray()));
+            }
+
+            return Task.FromResult(index % 2 == 0);
+        }
+
+        AddMapRenderFragment(@<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <PortalItem PortalItemId="f35ef07c9ed24020aadd65c8a65d3754" />
+                    </Basemap>
+                </Map>
+                <BasemapGalleryWidget @ref="gallery">
+                    <PortalBasemapsSource OnFilterFunction="Filter" />
+                </BasemapGalleryWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("popupCallbackAsserts.watchCircuit");
+
+        // One batch is the callbacks that were handed the same array. ArcGIS may fetch the gallery more than once, so a
+        // batch is found by the identity of its array, not by position in the list.
+        FilterInvocation[] batch = await WaitForBatch(invocations, sync, 0);
+        int count = batch[0].ArrayIds.Length;
+        Assert.IsGreaterThan(1, count, "The portal's basemap gallery should hold more than one basemap.");
+        Assert.HasCount(count, batch.Select(i => i.Index).Distinct().ToArray(),
+            "Each basemap position must reach .NET exactly once.");
+        Guid[] orderedIds = batch[0].ArrayIds;
+        Assert.HasCount(count, orderedIds.Distinct().ToArray(), "Each basemap must have its own id.");
+
+        foreach (FilterInvocation call in batch)
+        {
+            CollectionAssert.AreEqual(orderedIds, call.ArrayIds, "Every callback must see the same ordered array.");
+            CollectionAssert.AreEqual(batch[0].ArrayTitles, call.ArrayTitles);
+            Assert.AreEqual(orderedIds[call.Index], call.ItemId, "The item must be the array entry at its index.");
+            Assert.AreEqual(batch[0].ArrayTitles[call.Index], call.ItemTitle);
+        }
+
+        // the returned selection: even positions kept
+        int expectedKept = (count + 1) / 2;
+        await AssertJavaScript("basemapGalleryFilterAsserts.assertGalleryKeptCount", args: [gallery!.Id, expectedKept]);
+
+        // the same circuit runs the filter again for a second batch, with ids that are stable within it
+        int before;
+        lock (sync)
+        {
+            before = invocations.Count;
+        }
+
+        await AssertJavaScript("basemapGalleryFilterAsserts.refreshGallerySource", args: [gallery.Id]);
+        FilterInvocation[] again = await WaitForBatch(invocations, sync, before);
+        Assert.HasCount(again[0].ArrayIds.Length, again.Select(i => i.Index).Distinct().ToArray());
+        // the refetch hands ArcGIS new basemap objects, so the second batch has its own ids; within it they are as stable
+        Guid[] secondIds = again[0].ArrayIds;
+        Assert.HasCount(secondIds.Length, secondIds.Distinct().ToArray(),
+            "Each basemap of the second batch must have its own id.");
+        CollectionAssert.AreEquivalent(batch[0].ArrayTitles, again[0].ArrayTitles,
+            "The refetch returns the same basemaps.");
+
+        foreach (FilterInvocation call in again)
+        {
+            CollectionAssert.AreEqual(secondIds, call.ArrayIds, "Every callback of the second batch sees one array.");
+            Assert.AreEqual(secondIds[call.Index], call.ItemId);
+        }
+
+        await AssertJavaScript("basemapGalleryFilterAsserts.assertGalleryKeptCount", args: [gallery.Id, expectedKept]);
+        await AssertJavaScript("popupCallbackAsserts.assertCircuitNeverDropped");
+    }
+
+    // Waits for a batch that is complete: invocations after `skip` that share one array identity and number as many as
+    // the array has entries. Returns that batch's invocations.
+    private static async Task<FilterInvocation[]> WaitForBatch(List<FilterInvocation> invocations, object sync,
+        int skip)
+    {
+        for (int attempt = 0; attempt < 300; attempt++)
+        {
+            lock (sync)
+            {
+                IGrouping<string, FilterInvocation>? complete = invocations.Skip(skip)
+                    .GroupBy(i => string.Join(",", i.ArrayIds))
+                    .FirstOrDefault(g => g.Select(i => i.Index).Distinct().Count() == g.First().ArrayIds.Length);
+
+                if (complete is not null)
+                {
+                    return complete.ToArray();
+                }
+            }
+
+            await Task.Delay(100);
+        }
+
+        lock (sync)
+        {
+            Assert.Fail($"No complete filter batch after {skip} invocations; .NET received {invocations.Count}.");
+            return [];
+        }
+    }
+
+    private record FilterInvocation(Guid ItemId, string? ItemTitle, int Index, Guid[] ArrayIds,
+        string?[] ArrayTitles);
+
+}

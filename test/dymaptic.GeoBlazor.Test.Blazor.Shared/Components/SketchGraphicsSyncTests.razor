@@ -1,0 +1,593 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Regression coverage: a sketch that draws into a GraphicsLayer adds the
+    // graphic to the layer in JavaScript only. Nothing put it in the layer's C# Graphics, so a handler that read
+    // Graphics right after a draw got an empty list with no error, and the sample page built its query from that
+    // empty list and selected nothing.
+    //
+    // The create case asserts inside the handler as well as after it, because reading Graphics while the create
+    // event is being dispatched is exactly the code the issue reports as broken.
+
+    [TestMethod]
+    public async Task TestSketchCreateKeepsLayerGraphicsInSync(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        CreateEvent? completedEvent = null;
+        var graphicsCountInHandler = -1;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnCreate="@(createEvent => ReadCreateEvent(createEvent, layer!))" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string report = string.Empty;
+
+        try
+        {
+            report = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create", keepRecording: true);
+
+            Assert.IsNotNull(completedEvent,
+                $"The completing create event never reached the C# handler. Driver report: {report}");
+            Assert.AreEqual(SketchCreateEventState.Complete, completedEvent!.State,
+                $"The handler did not see the completing create event. Driver report: {report}");
+            Assert.IsNotNull(completedEvent.Graphic,
+                $"The completing create event carried no graphic. Driver report: {report}");
+            Assert.AreEqual(1, graphicsCountInHandler,
+                $"Graphics must hold the sketched graphic already when the OnCreate handler runs. "
+                + $"Driver report: {report}");
+            Assert.HasCount(1, layer.Graphics,
+                $"Graphics must hold the sketched graphic after the create event. Driver report: {report}");
+
+            // Collected only now: a registration queued behind this event's own one starts after its round trip, so a
+            // count taken while the event was still being dispatched could miss the duplicate this guards against.
+            string callsReport = await CollectCreateDrawCalls();
+            Assert.AreEqual(1, RegisterGraphicCalls(callsReport),
+                "A draw whose completion is the first readback C# sees reports its graphic once, because that "
+                + $"readback is the one carrying the finished shape. Driver report: {callsReport}");
+        }
+        finally
+        {
+            // Collecting also restores the shared interop references the driver wraps.
+            _ = await CollectCreateDrawCalls();
+        }
+
+        Task ReadCreateEvent(CreateEvent createEvent, GraphicsLayer graphicsLayer)
+        {
+            if (createEvent.State == SketchCreateEventState.Complete)
+            {
+                completedEvent = createEvent;
+                graphicsCountInHandler = graphicsLayer.Graphics.Count;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // The mirror image of the create gap: a graphic the user deletes leaves the layer in JavaScript only, so the
+    // layer's C# Graphics keeps reporting a graphic that is no longer there.
+    [TestMethod]
+    public async Task TestSketchDeleteRemovesGraphicFromLayerGraphics(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        DeleteEvent? deletedEvent = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnCreate="@(_ => Task.CompletedTask)"
+                              OnDelete="@(deleteEvent => ReadDeleteEvent(deleteEvent))" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string createReport = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create");
+        await WaitForCondition(() => layer.Graphics.Count == 1,
+            $"The create event never put its graphic in Graphics, so the delete case cannot be judged. "
+            + $"Driver report: {createReport}");
+
+        string deleteReport = await DispatchGraphicEvent(widget.Id, layer.Id, "delete");
+        await WaitForCondition(() => deletedEvent is not null,
+            $"The delete event never reached the C# handler. Driver report: {deleteReport}");
+        await WaitForCondition(() => layer.Graphics.Count == 0,
+            $"Graphics must stop reporting a graphic the sketch deleted. Driver report: {deleteReport}");
+
+        Task ReadDeleteEvent(DeleteEvent deleteEvent)
+        {
+            deletedEvent = deleteEvent;
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // A completed update reshapes a graphic that is already in Graphics. The collection has to hold the refreshed
+    // graphic, not the one it was handed when the shape was first drawn.
+    [TestMethod]
+    public async Task TestSketchUpdateRefreshesGraphicInLayerGraphics(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        UpdateEvent? updatedEvent = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnCreate="@(_ => Task.CompletedTask)"
+                              OnUpdate="@(updateEvent => ReadUpdateEvent(updateEvent))" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string createReport = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create");
+        await WaitForCondition(() => FillColor(layer) is [255, _, 0, ..],
+            $"The create event must leave one graphic filled red before the update can be judged. "
+            + $"Driver report: {createReport}");
+
+        string updateReport = await DispatchGraphicEvent(widget.Id, layer.Id, "update");
+        await WaitForCondition(() => updatedEvent is not null,
+            $"The update event never reached the C# handler. Driver report: {updateReport}");
+        await WaitForCondition(() => FillColor(layer) is [0, _, 255, ..],
+            $"Graphics must hold the refreshed graphic after the sketch reshaped it. Driver report: {updateReport}");
+        Assert.HasCount(1, layer.Graphics,
+            $"A refreshed graphic must replace its entry, not add a second one. Driver report: {updateReport}");
+
+        Task ReadUpdateEvent(UpdateEvent updateEvent)
+        {
+            updatedEvent = updateEvent;
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // The layer's contents belong to the layer, not to whichever handlers the page subscribes to. The generated
+    // Sketch listeners exist only for the events an app sets a handler for, so this widget sets none: an app that
+    // reads Graphics later (a button click, a query built on demand) still has to see the sketched graphic.
+    [TestMethod]
+    public async Task TestSketchSyncsGraphicsWithoutAnyEventHandler(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string createReport = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create");
+        await WaitForCondition(() => layer.Graphics.Count == 1,
+            $"A draw must reach Graphics even when the page sets no OnCreate handler. Driver report: {createReport}");
+
+        string updateReport = await DispatchGraphicEvent(widget.Id, layer.Id, "update");
+        await WaitForCondition(() => FillColor(layer) is [0, _, 255, ..],
+            $"A reshape must reach Graphics even when the page sets no OnUpdate handler. "
+            + $"Driver report: {updateReport}");
+
+        string deleteReport = await DispatchGraphicEvent(widget.Id, layer.Id, "delete");
+        await WaitForCondition(() => layer.Graphics.Count == 0,
+            $"A delete must reach Graphics even when the page sets no OnDelete handler. "
+            + $"Driver report: {deleteReport}");
+    }
+
+    // Undo and redo rewrite the layer without naming the graphics they touched, so the sync reconciles the whole
+    // layer instead of applying a per-graphic event.
+    [TestMethod]
+    public async Task TestSketchUndoDropsTheGraphicFromLayerGraphics(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string createReport = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create");
+        await WaitForCondition(() => layer.Graphics.Count == 1,
+            $"The create event must put its graphic in Graphics before the undo can be judged. "
+            + $"Driver report: {createReport}");
+
+        string undoReport = await DispatchGraphicEvent(widget.Id, layer.Id, "undo");
+        await WaitForCondition(() => layer.Graphics.Count == 0,
+            $"Undoing a draw must drop the graphic from Graphics, which the undo event itself never names. "
+            + $"Driver report: {undoReport}");
+    }
+
+    // A GraphicsLayer nested inside a GroupLayer is not one of the map's own layers. The graphics sync resolves the
+    // sketched graphic's layer by id, so it has to walk into the group, or a draw into a nested layer never reaches
+    // that layer's C# Graphics.
+    [TestMethod]
+    public async Task TestSketchSyncsGraphicsInAGraphicsLayerInsideAGroupLayer(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GroupLayer>
+                        <GraphicsLayer @ref="layer" />
+                    </GroupLayer>
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string createReport = await DispatchGraphicEvent(widget!.Id, layer!.Id, "create");
+        await WaitForCondition(() => layer.Graphics.Count == 1,
+            $"A draw into a graphics layer a group layer holds must reach that layer's Graphics. "
+            + $"Driver report: {createReport}");
+
+        string deleteReport = await DispatchGraphicEvent(widget.Id, layer.Id, "delete");
+        await WaitForCondition(() => layer.Graphics.Count == 0,
+            $"A delete in a nested graphics layer must reach that layer's Graphics. Driver report: {deleteReport}");
+    }
+
+    // A sketch reports a create several times while a person draws -- start, then active for every vertex, then
+    // complete -- and every one of those states carries the same graphic, which only joins the layer when the shape
+    // completes. Only the completing state carries the finished shape, so the layer's C# Graphics has to end up with
+    // that one: a readback taken at an earlier state must not register a partial shape that the completing readback
+    // then skips as already reported.
+    [TestMethod]
+    public async Task TestSketchCompletedCreateReportsTheFinalShape(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        int ringInHandler = -1;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnCreate="@(createEvent => ReadCreateEvent(createEvent))" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        string report = string.Empty;
+
+        try
+        {
+            report = await DispatchCreateDraw(widget!.Id, layer!.Id);
+            await WaitForCondition(() => RingCount(layer) == 5,
+                $"The finished five-point ring never reached Graphics. Driver report: {report}");
+
+            Polygon? drawn = layer.Graphics.First().Geometry as Polygon;
+            Assert.IsNotNull(drawn,
+                $"The C# graphic must carry the polygon the draw finished with. Driver report: {report}");
+
+            MapPath ring = drawn!.Rings!.First();
+            Assert.HasCount(5, ring,
+                "Graphics must hold the finished four-corner ring, not the partial ring an earlier create state "
+                + $"carried. Driver report: {report}");
+            Assert.AreEqual(-99.0, ring[2][0], 0.0001, "The finished ring reaches the corner the draw ended on.");
+            Assert.AreEqual(41.0, ring[2][1], 0.0001, "The finished ring reaches the corner the draw ended on.");
+            Assert.AreEqual(5, ringInHandler,
+                "A handler reading Graphics while the completing create is dispatched must already see the finished "
+                + $"ring, not the shape an earlier state registered. Driver report: {report}");
+
+            // Collected here, not from the driver report: the completing send is queued behind the start-state
+            // registration, so a count taken while the event was still being dispatched could miss it.
+            string callsReport = await CollectCreateDrawCalls();
+            Assert.AreEqual(2, RegisterGraphicCalls(callsReport),
+                "The draw reports its graphic exactly twice: the start-state readback that lets an OnCreate handler "
+                + "read Graphics, and one completing send. A third would mean the wrapper and the shared builder both "
+                + $"refreshed it. Driver report: {callsReport}");
+        }
+        finally
+        {
+            // Collecting also restores the shared interop references the driver wraps, so a failure above cannot
+            // leave them wrapped for the next test in this page.
+            _ = await CollectCreateDrawCalls();
+        }
+
+        Task ReadCreateEvent(CreateEvent createEvent)
+        {
+            if (createEvent.State == SketchCreateEventState.Complete)
+            {
+                ringInHandler = RingCount(layer!);
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // A create reports its graphic to C# at the start state, so an OnCreate handler can read Graphics while the event
+    // is dispatched. A canceled draw never adds that graphic to the layer, so the cancel has to take it back out of
+    // the layer's C# Graphics, or an app querying Graphics sees an entry with no shape.
+    [TestMethod]
+    public async Task TestSketchCanceledCreateLeavesNoGraphicInLayerGraphics(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        bool sawCancel = false;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget"
+                              Position="OverlayPosition.TopRight"
+                              Layer="@layer"
+                              OnCreate="@(createEvent => ReadCreateEvent(createEvent))" />
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(layer);
+
+        try
+        {
+            string report = await DispatchCreateDraw(widget!.Id, layer!.Id, "cancel");
+
+            // The driver returns once its call report stops growing, so the start-state registration has landed.
+            Assert.IsGreaterThanOrEqualTo(1, RegisterGraphicCalls(report),
+                $"The start state must report the graphic, or this test checks nothing. Driver report: {report}");
+            await WaitForCondition(() => sawCancel,
+                $"The canceling create state never reached the C# handler. Driver report: {report}");
+            await WaitForCondition(() => layer.Graphics.Count == 0,
+                "A canceled draw must leave no graphic in the layer's Graphics, but it holds "
+                + $"{layer.Graphics.Count}. Driver report: {report}");
+        }
+        finally
+        {
+            _ = await CollectCreateDrawCalls();
+        }
+
+        Task ReadCreateEvent(CreateEvent createEvent)
+        {
+            if (createEvent.State == SketchCreateEventState.Cancel)
+            {
+                sawCancel = true;
+            }
+
+            return Task.CompletedTask;
+        }
+    }
+
+    // A SketchViewModel is a child of the Sketch widget, not of the map view, and this widget has no layer of its own.
+    // This covers the whole view-model create path end to end: every state reaches C#, and the layer's C# Graphics ends
+    // up with the finished shape. It does not pin the shared re-send in createEvent.ts: the generated builder passes a
+    // nested view model the parent widget's layer id, which is null here, so the completing readback is C#'s first look
+    // at the graphic and already carries the finished shape.
+    [TestMethod]
+    public async Task TestSketchViewModelCompletedCreateReportsTheFinalShape(Action renderHandler)
+    {
+        GraphicsLayer? layer = null;
+        SketchWidget? widget = null;
+        SketchViewModel? viewModel = null;
+        SketchCreateEventState completedState = SketchCreateEventState.Start;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                    </Basemap>
+                    <GraphicsLayer @ref="layer" />
+                </Map>
+                <SketchWidget @ref="widget" Position="OverlayPosition.TopRight">
+                    <SketchViewModel @ref="viewModel"
+                                     Layer="@layer"
+                                     OnCreate="@(createEvent => ReadCreateEvent(createEvent))" />
+                </SketchWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+        Assert.IsNotNull(widget);
+        Assert.IsNotNull(layer);
+        Assert.IsNotNull(viewModel);
+
+        string report = string.Empty;
+
+        try
+        {
+            report = await DispatchViewModelCreateDraw(viewModel!.Id, layer!.Id);
+            await WaitForCondition(() => RingCount(layer) == 5,
+                $"The finished five-point ring never reached Graphics on the SketchViewModel path. "
+                + $"Driver report: {report}", timeoutInSeconds: 120);
+            Assert.AreEqual(1, layer.Graphics.Count,
+                "A view model draw leaves exactly one graphic in Graphics: the completing send refreshes the graphic "
+                + $"the start state registered instead of adding a second one. Driver report: {report}");
+
+            Polygon? drawn = layer.Graphics.First().Geometry as Polygon;
+            Assert.IsNotNull(drawn,
+                $"The view model graphic must carry the polygon the draw finished with. Driver report: {report}");
+
+            MapPath ring = drawn!.Rings!.First();
+            Assert.HasCount(5, ring,
+                "A view model draw must leave the finished ring in Graphics, not the shape its start state "
+                + $"registered. Driver report: {report}");
+            Assert.AreEqual(-99.0, ring[2][0], 0.0001, "The finished ring reaches the corner the draw ended on.");
+            Assert.AreEqual(SketchCreateEventState.Complete, completedState,
+                $"The completing view-model state never reached the C# handler. Driver report: {report}");
+
+            // Collected after the ring arrived, so a registration still queued behind the first cannot be missed.
+            string callsReport = await CollectCreateDrawCalls();
+            // Same two calls as the widget path (TestSketchCompletedCreateReportsTheFinalShape): the listener resolves
+            // the view model's live layer, so the start-state readback registers the graphic, and the completing
+            // create re-sends it with the finished shape. GraphicsLayer dedupes by Id, so the second call refreshes.
+            Assert.AreEqual(2, RegisterGraphicCalls(callsReport),
+                "The view model draw reports its graphic twice: the start-state registration, then one completing "
+                + $"send that refreshes the same graphic with the finished shape. Driver report: {callsReport}");
+        }
+        finally
+        {
+            _ = await CollectCreateDrawCalls();
+        }
+
+        Task ReadCreateEvent(CreateEvent createEvent)
+        {
+            completedState = createEvent.State;
+
+            return Task.CompletedTask;
+        }
+    }
+
+    /// <summary>
+    ///     The vertex count of the first ring on the layer's one graphic, or 0 when there is no such ring.
+    /// </summary>
+    private static int RingCount(GraphicsLayer layer)
+    {
+        return (layer.Graphics.FirstOrDefault()?.Geometry as Polygon)?.Rings?.FirstOrDefault()?.Count ?? 0;
+    }
+
+    /// <summary>
+    ///     The RGBA of the one graphic the layer holds, or null when it holds none or the graphic has no color.
+    /// </summary>
+    private static double[]? FillColor(GraphicsLayer layer)
+    {
+        return layer.Graphics.Count == 1 ? layer.Graphics.First().Symbol?.Color?.RgbaValues : null;
+    }
+
+    /// <summary>
+    ///     Drives one sketch graphics event end to end: the JavaScript driver puts a polygon graphic on the
+    ///     layer the way the widget does and dispatches the event the element emits, then reports what it saw so
+    ///     a failure message can say where the chain stopped.
+    /// </summary>
+    private async Task<string> DispatchGraphicEvent(Guid widgetId, Guid layerId, string eventKind,
+        bool keepRecording = false)
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("dispatchSketchGraphicEvent", widgetId, layerId, eventKind,
+            keepRecording);
+    }
+
+    private async Task<string> DispatchCreateDraw(Guid widgetId, Guid layerId, string endState = "complete")
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("dispatchSketchCreateDraw", widgetId, layerId, endState);
+    }
+
+    /// <summary>
+    ///     The C# methods the last draw called, read after the finished geometry arrived so nothing is still queued.
+    /// </summary>
+    private async Task<string> CollectCreateDrawCalls()
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("collectSketchCalls");
+    }
+
+    /// <summary>
+    ///     Drives a whole draw through a SketchViewModel, emitting the create states the view model reports.
+    /// </summary>
+    private async Task<string> DispatchViewModelCreateDraw(Guid viewModelId, Guid layerId)
+    {
+        IJSObjectReference module = await JsRuntime.InvokeAsync<IJSObjectReference>("import",
+            "./_content/dymaptic.GeoBlazor.Test.Blazor.Shared/sketchWidgetAsserts.js");
+
+        return await module.InvokeAsync<string>("dispatchSketchViewModelCreateDraw", viewModelId, layerId);
+    }
+
+    /// <summary>
+    ///     Counts the report's calls to RegisterGraphicFromJs, the method that puts a sketched graphic in a layer's
+    ///     C# Graphics.
+    /// </summary>
+    private static int RegisterGraphicCalls(string driverReport)
+    {
+        using JsonDocument report = JsonDocument.Parse(driverReport);
+
+        return report.RootElement.GetProperty("calls").EnumerateArray()
+            .Count(call => call.GetString() == "RegisterGraphicFromJs");
+    }
+
+    /// <summary>
+    ///     Polls until the condition holds, so a failure names what never arrived instead of racing the
+    ///     asynchronous JavaScript-to-C# hop.
+    /// </summary>
+    private static async Task WaitForCondition(Func<bool> condition, string failureMessage,
+        int timeoutInSeconds = 10)
+    {
+        var tries = timeoutInSeconds * 10;
+
+        while (tries-- > 0)
+        {
+            if (condition()) return;
+
+            await Task.Delay(100);
+        }
+
+        Assert.Fail(failureMessage);
+    }
+}

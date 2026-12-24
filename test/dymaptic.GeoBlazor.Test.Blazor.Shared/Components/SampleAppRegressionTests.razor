@@ -1,0 +1,526 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@* Each test reproduces the markup of a sample page that failed on 2026-11-21 in the merged sample app. *@
+
+@code {
+
+    // /binning
+    [TestMethod]
+    public async Task TestColorVariableAcceptsVisualVariableLegendOptions(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer Url="https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer/2">
+                        <SimpleRenderer>
+                            <SimpleFillSymbol Color="@(new MapColor(0, 0, 0, 0))" />
+                            <ColorVariable Field="pop2000">
+                                <VisualVariableLegendOptions Title="Population" />
+                                <ColorStop Value="0" Color="@(new MapColor("#feedde"))" />
+                                <ColorStop Value="1000000" Color="@(new MapColor("#d94701"))" />
+                            </ColorVariable>
+                        </SimpleRenderer>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+    }
+
+    // /bookmarks
+    [TestMethod]
+    public async Task TestLegendWidgetAcceptsLegendStyle(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <ExpandWidget Position="OverlayPosition.TopLeft">
+                    <LegendWidget>
+                        <LegendStyle Type="LegendStyleType.Card" />
+                    </LegendWidget>
+                </ExpandWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+    }
+
+    // /custom-popup-content, /ogc-feature-layers, /server-side-queries
+    [TestMethod]
+    public async Task TestPopupWidgetAcceptsPopupDockOptions(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PopupWidget DockEnabled="true">
+                    <PopupDockOptions Position="dymaptic.GeoBlazor.Enums.PopupDockPosition.BottomRight"
+                                      BreakPoint="@(new Breakpoint { BoolValue = false })"
+                                      ButtonEnabled="false" />
+                </PopupWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+    }
+
+    // /popup-edit
+    [TestMethod]
+    public async Task TestEditorWidgetAcceptsEditorLayerInfo(Action renderHandler)
+    {
+        FeatureLayer? featureLayer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer @ref="featureLayer"
+                                  Url="https://services3.arcgis.com/GVgbJbqm8hXASVYi/arcgis/rest/services/Trailheads/FeatureServer/0" />
+                </Map>
+                <EditorWidget Position="OverlayPosition.TopRight" Visible="false">
+                    <SnappingOptions Enabled="false" />
+                    <EditorLayerInfo LayerId="featureLayer!.Id">
+                        <FormTemplate>
+                            <FieldElement FieldName="TRL_NAME" Label="Trail name" />
+                        </FormTemplate>
+                    </EditorLayerInfo>
+                </EditorWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+    }
+
+    // /living-atlas/{basemap|web-map}/{id}
+    [TestMethod]
+    public async Task TestNullLatitudeAndLongitudeRenderWithoutACenter(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Longitude="@((double?)null)" Latitude="@((double?)null)">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+    }
+
+    // /imagery-tile-layer
+    [TestMethod]
+    public async Task TestImageryTileLayerReadsLargePixelCountStatistics(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <ImageryTileLayer Url="https://tiledimageservices.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/NLCD_2016_Land_Cover_L48_20190424/ImageServer" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        // The sample failed here: the layer-view event carries serviceRasterInfo, whose band count of
+        // 16,832,104,560 did not fit RasterBandStatistics.Count.
+        LayerViewCreateEvent created = await WaitForLayerToRender<ImageryTileLayer>(timeoutInSeconds: 30);
+        RasterInfo? rasterInfo = (created.Layer as ImageryTileLayer)?.ServiceRasterInfo;
+        Assert.IsTrue(rasterInfo?.Statistics?.First().Count > int.MaxValue);
+    }
+
+    // /imagery-tile-layer as the page builds it: an Albers view over a feature-layer basemap, reprojected and
+    // restyled from the layer-view event.
+    [TestMethod]
+    public async Task TestImageryTileLayerSampleReprojectsAndRestyles(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapView? view = null;
+        FeatureLayer? states = null;
+        ImageryTileLayer? imageryLayer = null;
+        TaskCompletionSource restyled = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        async Task OnLayerViewCreated(LayerViewCreateEvent createEvent)
+        {
+            layerViewCreated(createEvent);
+
+            if (createEvent.Layer?.Id != imageryLayer?.Id)
+            {
+                return;
+            }
+
+            try
+            {
+                SpatialReference spatialReference = new(102003);
+                await states!.SetSpatialReference(spatialReference);
+                await view!.SetSpatialReference(spatialReference);
+                await imageryLayer!.SetRenderer(new UniqueValueRenderer(field: "NLCD_Land",
+                    uniqueValueInfos:
+                    [
+                        new UniqueValueInfo(Symbol: new SimpleFillSymbol(color: new MapColor("#006622")),
+                            Value: "Deciduous Forest"),
+                        new UniqueValueInfo(Symbol: new SimpleFillSymbol(color: new MapColor("#006622")),
+                            Value: "Evergreen Forest")
+                    ]));
+                restyled.TrySetResult();
+            }
+            catch (Exception ex)
+            {
+                restyled.TrySetException(ex);
+            }
+        }
+
+        AddMapRenderFragment(
+            @<MapView @ref="view" class="map-view" OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="OnLayerViewCreated" Center="@(new Point(-100, 40))" Zoom="4"
+                      BackgroundColor="@(new MapColor("#F5F5F5"))">
+                <SpatialReference Wkid="102003" />
+                <Map>
+                    <Basemap>
+                        <FeatureLayer @ref="states"
+                                      Url="https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer/2"
+                                      Effect="@(new Effect("drop-shadow(-10px, 10px, 6px gray)"))">
+                            <SimpleRenderer>
+                                <SimpleFillSymbol Color="@(new MapColor("#505050"))">
+                                    <Outline Color="@(new MapColor("#DCDCDC"))" Width="@("0.5px")" />
+                                </SimpleFillSymbol>
+                            </SimpleRenderer>
+                        </FeatureLayer>
+                    </Basemap>
+                    <ImageryTileLayer @ref="imageryLayer"
+                                      Url="https://tiledimageservices.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/NLCD_2016_Land_Cover_L48_20190424/ImageServer" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<ImageryTileLayer>(timeoutInSeconds: 30);
+        await restyled.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        UniqueValueRenderer? renderer = await imageryLayer!.GetRenderer() as UniqueValueRenderer;
+        Assert.AreEqual(2, renderer?.UniqueValueInfos?.Count);
+    }
+
+    // /ground-elevation. The page's Mt. Baldy image service publishes no tile cache, which ElevationLayer needs,
+    // so this uses the tiled world elevation service instead.
+    [TestMethod]
+    public async Task TestGroundAcceptsAnElevationLayer(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<SceneView class="map-view" OnViewRendered="renderHandler" Longitude="-117.6475" Latitude="34.0"
+                        Tilt="75">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                    <Ground>
+                        <ElevationLayer Url="https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer" />
+                    </Ground>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertGroundHasElevationLayer");
+    }
+
+    // The tests below reproduce defects found walking the samples on 2026-11-22.
+
+    // /custom-popup-content. ArcGIS rejected every CustomContent in the template, because each one reached
+    // PopupTemplate.content as an unresolved Promise.
+    [TestMethod]
+    public async Task TestCustomContentReachesArcGISAsCustomContent(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        FeatureLayer? featureLayer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated"
+                      Longitude="-98" Latitude="38.5" Zoom="4">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer @ref="featureLayer"
+                                  Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/OverlaySchools/FeatureServer/0"
+                                  OutFields="@(["*"])">
+                        <PopupTemplate OutFields="@(["*"])" Title="@("State: {state_name}")">
+                            <CustomContent Creator="@("<b>GeoBlazor</b>")" />
+                            <CustomContent>
+                                <SearchWidget IncludeDefaultSourcesDisabled="true" />
+                            </CustomContent>
+                            <CustomContent OutFields="@(["*"])"
+                                           Creator="@(new PopupTemplateContentCreator(
+                                               onPopupTemplateContentCreatorPopupTemplateContentCreatorFunction:
+                                               GenerateContent))" />
+                        </PopupTemplate>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<FeatureLayer>(timeoutInSeconds: 30);
+        await AssertJavaScript("sampleAppRegressionAsserts.assertPopupTemplateHasCustomContent",
+            args: [featureLayer!.Id.ToString(), 3, "<p>Generated</p>"]);
+    }
+
+    // /custom-popup-content. ArcGIS's HTML sanitizer blanks a URL without a protocol, so the logo's relative
+    // _content/ path rendered as src="" until GeoBlazor resolved it against the page.
+    [TestMethod]
+    public async Task TestCustomContentResolvesARelativeImageSource(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        FeatureLayer? featureLayer = null;
+        const string relativeSource = "_content/dymaptic.GeoBlazor.Test.Blazor.Shared/favicon.ico";
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated"
+                      Longitude="-98" Latitude="38.5" Zoom="4">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer @ref="featureLayer"
+                                  Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/OverlaySchools/FeatureServer/0"
+                                  OutFields="@(["*"])">
+                        <PopupTemplate OutFields="@(["*"])" Title="@("State: {state_name}")">
+                            <CustomContent
+                                Creator="@($"<img src='{relativeSource}' width='150' alt='Relative Source Image' />")" />
+                        </PopupTemplate>
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<FeatureLayer>(timeoutInSeconds: 30);
+        await AssertJavaScript("sampleAppRegressionAsserts.assertPopupImageSourceResolves",
+            args: [featureLayer!.Id.ToString(), "Relative Source Image", relativeSource]);
+    }
+
+    // /popup-edit, migrated to PopupTemplateContent.FromFunction. The content function reached JavaScript as a flag
+    // and called a .NET method that no longer existed.
+    [TestMethod]
+    public async Task TestPopupTemplateContentFunctionReachesDotNet(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        FeatureLayer? featureLayer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer @ref="featureLayer"
+                                  Url="https://services3.arcgis.com/GVgbJbqm8hXASVYi/arcgis/rest/services/Trailheads/FeatureServer/0">
+                        <PopupTemplate Title="@("Trail name: {TRL_NAME}")"
+                                       Content="@PopupTemplateContent.FromFunction(ResolveTrailContent)" />
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<FeatureLayer>(timeoutInSeconds: 30);
+        await AssertJavaScript("sampleAppRegressionAsserts.assertPopupTemplateContentFunctionResolves",
+            args: [featureLayer!.Id.ToString(), "esri.popup.content.TextContent"]);
+    }
+
+    private static Task<IPopupTemplateContentFunctionValue> ResolveTrailContent(PopupTemplateCreatorEvent? creatorEvent)
+    {
+        return Task.FromResult<IPopupTemplateContentFunctionValue>(
+            new PopupTemplateContentResolved(new List<Content> { new TextContent("A trail") }));
+    }
+
+    private static Task<IPopupTemplateContentCreatorFunctionValue> GenerateContent(
+        PopupTemplateCreatorEvent? creatorEvent)
+    {
+        return Task.FromResult<IPopupTemplateContentCreatorFunctionValue>(
+            (PopupTemplateContentCreated)"<p>Generated</p>");
+    }
+
+    // Every page with a legend. ArcGIS reports legendStyle as the string "classic" unless it is set, which did not
+    // deserialize into LegendStyle and so dropped every value of the instantiated widget.
+    [TestMethod]
+    public async Task TestLegendWidgetReadsBackAStringLegendStyle(Action renderHandler)
+    {
+        LegendWidget? legend = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <LegendWidget @ref="legend" Position="OverlayPosition.TopLeft" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        LegendStyle? legendStyle = await legend!.GetLegendStyle();
+        Assert.AreEqual(LegendStyleType.Classic, legendStyle?.Type);
+
+        // HeadingLevel is not set in markup, so it only has a value once the instantiated widget deserializes.
+        await WaitForValueFromJavaScript(() => legend.HeadingLevel);
+        Assert.AreEqual(LegendStyleType.Classic, legend.LegendStyle?.Type);
+    }
+
+    // /bookmarks sets the card style as child markup; the card style must also read back.
+    [TestMethod]
+    public async Task TestLegendWidgetReadsBackACardLegendStyle(Action renderHandler)
+    {
+        LegendWidget? legend = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <LegendWidget @ref="legend" Position="OverlayPosition.TopLeft">
+                    <LegendStyle Type="LegendStyleType.Card" Layout="LegendStyleLayout.Stack" />
+                </LegendWidget>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        LegendStyle? legendStyle = await legend!.GetLegendStyle();
+        Assert.AreEqual(LegendStyleType.Card, legendStyle?.Type);
+        Assert.AreEqual(LegendStyleLayout.Stack, legendStyle?.Layout);
+        await WaitForValueFromJavaScript(() => legend.HeadingLevel);
+    }
+
+    // /feature-templates. ArcGIS holds favorites in a Set, which crossed to .NET as an empty object.
+    [TestMethod]
+    public async Task TestFeatureTemplatesWidgetReadsBackFavorites(Action renderHandler)
+    {
+        FeatureTemplatesWidget? widget = null;
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Longitude="-117.18" Latitude="34.06" Zoom="14">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGrayBase" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer"
+                                  OutFields="@(["*"])"
+                                  Url="https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/IncidentsReport/FeatureServer/0" />
+                </Map>
+                <FeatureTemplatesWidget @ref="widget" Position="OverlayPosition.TopRight"
+                                        Layers="@(layer is null ? null : [layer])" />
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+
+        // Favorites is read-only, so only the instantiated widget can supply it.
+        IReadOnlyList<string>? favorites = await WaitForPropertyFromJavaScript(() => widget!.Favorites);
+        Assert.IsEmpty(favorites);
+        Assert.IsNotNull(await widget!.GetFavorites());
+    }
+
+    // /print. ArcGIS reports viewModel.allowedFormats as the string "all" unless it is set.
+    [TestMethod]
+    public async Task TestPrintWidgetReadsBackAllowedFormatsOfAll(Action renderHandler)
+    {
+        PrintWidget? print = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+                <PrintWidget @ref="print" Position="OverlayPosition.TopRight"
+                             PrintServiceUrl="https://utility.arcgisonline.com/arcgis/rest/services/Utilities/PrintingTools/GPServer/Export%20Web%20Map%20Task" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        PrintViewModel? viewModel = await WaitForPropertyFromJavaScript(() => print!.ViewModel);
+        CollectionAssert.Contains(viewModel.AllowedFormats?.ToList(), PrintFormat.All);
+        CollectionAssert.Contains(viewModel.AllowedLayouts?.ToList(), PrintLayout.All);
+
+        // The getters deserialize the same "all" outside the instantiated component.
+        CollectionAssert.Contains((await print!.GetAllowedFormats())?.ToList(), PrintFormat.All);
+        CollectionAssert.Contains((await viewModel.GetAllowedFormats())?.ToList(), PrintFormat.All);
+    }
+
+    // A 3D sample's portal-item layers. A portal that reports rotatorPanels as anything but an array dropped every
+    // value of the instantiated layer. This test portal reports null, so the test gives it an object first.
+    [TestMethod]
+    public async Task TestFeatureLayerReadsBackAPortalWithNonArrayRotatorPanels(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer @ref="layer">
+                        <PortalItem PortalItemId="2b93b06dc0dc4e809d3c8db5cb96ba69" />
+                    </FeatureLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        await WaitForLayerToRender<FeatureLayer>(timeoutInSeconds: 30);
+        await AssertJavaScript("sampleAppRegressionAsserts.setRotatorPanelsToAnObject",
+            args: layer!.Id.ToString());
+
+        PortalItem? portalItem = await layer.GetPortalItem();
+        Assert.IsNotNull(portalItem?.Portal?.Url);
+        Assert.IsNull(portalItem.Portal.RotatorPanels);
+    }
+
+    // Values that only JavaScript supplies arrive with OnJsComponentCreated, a moment after the view renders.
+    private static async Task<T> WaitForPropertyFromJavaScript<T>(Func<T?> read, int timeoutInSeconds = 10)
+        where T : class
+    {
+        for (int i = 0; i < timeoutInSeconds * 10; i++)
+        {
+            if (read() is { } value)
+            {
+                return value;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new AssertFailedException("The value never arrived from JavaScript.");
+    }
+
+    private static async Task WaitForValueFromJavaScript<T>(Func<T?> read, int timeoutInSeconds = 10)
+        where T : struct
+    {
+        for (int i = 0; i < timeoutInSeconds * 10; i++)
+        {
+            if (read() is not null)
+            {
+                return;
+            }
+
+            await Task.Delay(100);
+        }
+
+        throw new AssertFailedException("The value never arrived from JavaScript.");
+    }
+}

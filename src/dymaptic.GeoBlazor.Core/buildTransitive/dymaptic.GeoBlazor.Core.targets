@@ -1,3 +1,0 @@
-<Project>
-  <Import Project="..\buildMultiTargeting\dymaptic.GeoBlazor.Core.targets" />
-</Project>

@@ -1,0 +1,60 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestLegendHasContentFromLayer(Action renderHandler)
+    {
+        AddMapRenderFragment(
+    @<MapView class="map-view" OnViewRendered="renderHandler">
+
+        <Map>
+            <Basemap>
+                <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+            </Basemap>
+            <GeoJSONLayer Title="Earthquakes from the last month"
+                          Url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson" />
+        </Map>
+        <LegendWidget />
+
+    </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("legendWidgetAsserts.assertHasContent");
+    }
+
+    /// <summary>
+    ///     The child-component form of the legend's layer list. A LegendLayerInfos element registered with the widget
+    ///     must become the widget's layerInfos, so the legend shows the configured title instead of every layer title.
+    /// </summary>
+    [TestMethod]
+    public async Task TestLegendUsesConfiguredLayerInfos(Action renderHandler)
+    {
+        GeoJSONLayer? geoJsonLayer = null;
+
+        AddMapRenderFragment(
+    @<MapView class="map-view" OnViewRendered="renderHandler">
+
+        <Map>
+            <Basemap>
+                <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+            </Basemap>
+            <GeoJSONLayer @ref="geoJsonLayer"
+                          Title="Earthquakes from the last month"
+                          Url="https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_month.geojson" />
+        </Map>
+        <LegendWidget>
+            <LegendLayerInfos LayerId="geoJsonLayer!.Id" Title="Quakes (configured)" />
+        </LegendWidget>
+
+    </MapView>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("legendWidgetAsserts.assertLayerInfosTitle",
+            args: new object?[] { "Quakes (configured)" });
+    }
+}

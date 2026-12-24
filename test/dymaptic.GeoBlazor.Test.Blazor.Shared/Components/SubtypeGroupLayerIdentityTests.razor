@@ -1,0 +1,72 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // Same public AuburnElectric subtype service the other SubtypeGroupLayer tests use (layer 0,
+    // subtypeField ASSETGROUP). See SubtypeGroupLayerTests for why the Esri NapervilleElectric portal
+    // item is not usable.
+    private const string AuburnElectricUrl =
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/AuburnElectric/FeatureServer/0";
+
+    // Regression coverage for the Pro half of "fix re-building registered JS objects", which wrapped every
+    // component-typed method parameter in geoBlazor.getOrBuildJsComponent. SubtypeGroupLayer is the
+    // clearest Pro-only case: findSublayerForFeature's parameter is built by buildJsGraphic, and
+    // buildJsGraphic only reuses graphics it can find in a layer's or view's graphics collection
+    // (lookupJsGraphicById reads graphicsRefs). A standalone Graphic is in neither, so every call built a
+    // brand new esri Graphic and overwrote arcGisObjectRefs[graphic.Id] - leaving the .NET Graphic pointing
+    // at an object nothing else referenced. Layer- and widget-typed parameters cannot show this, because
+    // buildJsLayer/buildJsWidget already de-duplicate by id on their own.
+    [TestMethod]
+    public async Task TestPassingRegisteredGraphicToSubtypeGroupLayerReusesJsInstance(Action renderHandler)
+    {
+        SubtypeGroupLayer? subtypeGroupLayer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Zoom="17"
+                      Center="@(new Point(-85.4795, 32.5647))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <SubtypeGroupLayer @ref="subtypeGroupLayer" Url="@AuburnElectricUrl" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        Assert.IsNotNull(subtypeGroupLayer);
+
+        // Deliberately standalone: never added to a layer or the view, so buildJsGraphic's own
+        // graphicsRefs lookup cannot find it and only getOrBuildJsComponent can prevent a rebuild.
+        Graphic feature = new(new Point(-85.4795, 32.5647),
+            attributes: new AttributesDictionary(new Dictionary<string, object?> { ["ASSETGROUP"] = 2 }));
+
+        // First call builds the JS graphic and registers it under the .NET component's id.
+        await FindSublayerForFeature(subtypeGroupLayer, feature);
+        await AssertJavaScript("componentIdentityAsserts.snapshotRegisteredComponent",
+            args: [feature.Id]);
+
+        // Second call must hand ArcGIS the same JS graphic rather than a rebuilt duplicate.
+        await FindSublayerForFeature(subtypeGroupLayer, feature);
+        await AssertJavaScript("componentIdentityAsserts.assertRegisteredComponentUnchanged",
+            args: [feature.Id]);
+    }
+
+    // What is under test is which JS graphic the builder hands to ArcGIS, not what ArcGIS makes of it: a
+    // synthetic feature may not match any sublayer, and the parameter has already been built and registered
+    // by the time findSublayerForFeature runs.
+    private async Task FindSublayerForFeature(SubtypeGroupLayer layer, Graphic feature)
+    {
+        try
+        {
+            await layer.FindSublayerForFeature(feature);
+        }
+        catch (JSException ex)
+        {
+            await TestLogger.Log($"findSublayerForFeature rejected for the synthetic feature: {ex.Message}");
+        }
+    }
+}

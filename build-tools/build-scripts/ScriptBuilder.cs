@@ -198,6 +198,14 @@ if (result != 0)
     Trace.WriteLine($"ScriptBuilder failed with exit code {result}");
 }
 
+// ScriptBuilder cannot compile itself, so its own runtimeconfig.json keeps the absolute entry point
+// path that the file-based-app SDK writes. Normalize it alongside every other script's config, so a
+// one-off build of ScriptBuilder does not leave the developer's checkout path in a committed file.
+foreach (string platform in platforms)
+{
+    RewriteRuntimeConfigPaths("ScriptBuilder.cs", Path.GetFullPath(Path.Combine(coreDir, "build-tools", platform)));
+}
+
 return result;
 
 static async Task<int> BuildScripts(string[] scripts, HashSet<string> scriptsToProcess, string scriptsDir, string outDir,
@@ -356,7 +364,12 @@ static async Task<int> BuildScript(string scriptName, string scriptsDir, string 
         "-o",
         outDir,
         "--runtime",
-        runtime
+        runtime,
+        // The build output is committed, and the PE debug directory records the full path of the PDB
+        // that was written. Without this, every local build stamps the developer's absolute checkout
+        // path into a binary that ships from a public repository. ContinuousIntegrationBuild turns on
+        // deterministic source paths, which maps that path to a repository-relative root instead.
+        "-p:ContinuousIntegrationBuild=true"
     ];
 
     ProcessStartInfo psi = new ProcessStartInfo

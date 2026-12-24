@@ -1,0 +1,73 @@
+# This workflow will build a .NET project
+# For more information see: https://docs.github.com/en/actions/automating-builds-and-tests/building-and-testing-net
+
+name: Run Tests
+
+on:
+  push:
+    branches: [ "test" ]
+  workflow_dispatch:
+
+concurrency:
+  group: test
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: [ self-hosted, Windows, X64 ]
+    timeout-minutes: 90
+    steps:
+      # Checkout the repository to the GitHub Actions runner
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Tests
+        shell: pwsh
+        env:
+          USE_CONTAINER: true
+          ARCGIS_API_KEY: ${{ secrets.ARCGIS_TESTING_API_KEY }}
+          HTTP_PORT: 8082
+          HTTPS_PORT: 9445
+        run: |
+          dotnet ./build-tools/win-x64/GBTest.dll --no-dialog -c Release --cover --container --filter Core
+
+      - name: Upload test log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-run-log
+          retention-days: 4
+          path: ./test/dymaptic.GeoBlazor.Test.Automation/test-run.log
+
+  # The same suite with the test pages rendered by the WebAssembly client. A separate job rather than a matrix, so
+  # the Server job keeps its name and settings. It waits for that job because both use the same runner, ports, and
+  # compose project, and it runs whatever the Server result was. No coverage: the collector only sees the server
+  # process, so a WebAssembly run would report the client code as uncovered. The filter is "web" rather than "Core"
+  # because "Core" also selects the unit stage, which does not depend on the render mode and the Server job ran.
+  test-webassembly:
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: [ self-hosted, Windows, X64 ]
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run Tests (WebAssembly)
+        shell: pwsh
+        # The Dockerfile writes the client's wwwroot/appsettings.json from these at image build time.
+        env:
+          USE_CONTAINER: true
+          ARCGIS_API_KEY: ${{ secrets.ARCGIS_TESTING_API_KEY }}
+          HTTP_PORT: 8082
+          HTTPS_PORT: 9445
+        run: |
+          dotnet ./build-tools/win-x64/GBTest.dll --no-dialog -c Release --container --render-mode WebAssembly --filter web
+
+      - name: Upload test log
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-run-log-webassembly
+          retention-days: 4
+          path: ./test/dymaptic.GeoBlazor.Test.Automation/test-run.log

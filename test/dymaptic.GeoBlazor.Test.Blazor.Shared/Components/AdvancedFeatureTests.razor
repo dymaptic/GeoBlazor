@@ -1,0 +1,24 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanWhiteLabelMapView(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" WhiteLabel="test-white-label" 
+                      OnViewRendered="renderHandler">
+                <Map>
+        <Basemap>
+            <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+        </Basemap>
+    </Map>
+            </MapView>);
+        
+        await WaitForMapToRender();
+    }
+}

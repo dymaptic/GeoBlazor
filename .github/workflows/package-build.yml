@@ -1,0 +1,142 @@
+# Reusable package build
+#
+# Builds the library, runs the unit tests, packs the single dymaptic.GeoBlazor NuGet package into
+# artifacts/packages, and smoke-tests that package (decision D8) the way a NuGet consumer receives it.
+# The pull request workflows call this for verification, and the release workflow calls it before anything
+# is tagged or published. Nothing here publishes; publishing stays in main-release-build.yml.
+#
+# Everything runs from a plain clone: no submodules, no private feeds, and no secrets.
+
+name: Package Build
+
+on:
+  workflow_call:
+    inputs:
+      publish-version:
+        description: 'Truncate the build version to the NuGet release version (GeoBlazorBuild -pub).'
+        required: false
+        type: boolean
+        default: false
+      retention-days:
+        description: 'How long to keep the uploaded package artifact.'
+        required: false
+        type: number
+        default: 4
+    outputs:
+      version:
+        description: 'The version of the packed dymaptic.GeoBlazor package.'
+        value: ${{ jobs.build.outputs.version }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.collect.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '>=22.11.0'
+          check-latest: 'true'
+
+      # -pub sets the release version: the version in Directory.Build.props without its build number,
+      # or the next patch version if that version is already on NuGet.org.
+      # This runs the build script from source on purpose. The compiled copies under build-tools/<rid>/ are
+      # refreshed by hand and can lag the script.
+      - name: Build GeoBlazor
+        env:
+          PUBLISH_FLAG: ${{ inputs.publish-version && '-pub' || '' }}
+        run: |
+          dotnet run --no-launch-profile ./build-tools/build-scripts/GeoBlazorBuild.cs -- -xml -pkg $PUBLISH_FLAG -c "Release"
+
+      # GeoBlazorBuild restores the Core project before it builds, and that restore is what runs ESBuild and
+      # generates wwwroot/js. A plain `dotnet pack` on a clean clone would pack no JavaScript at all.
+      # GeoBlazorBuild drops the package in the repository root. Move it to the artifacts directory, which is
+      # also the local feed of the smoke-test project.
+      - name: Collect package
+        id: collect
+        run: |
+          mkdir -p artifacts/packages
+          mv ./dymaptic.GeoBlazor.*.nupkg artifacts/packages/
+          package=$(ls artifacts/packages/dymaptic.GeoBlazor.*.nupkg)
+          name=$(basename "$package" .nupkg)
+          echo "version=${name#dymaptic.GeoBlazor.}" >> "$GITHUB_OUTPUT"
+
+      # The Release build writes the sourcemaps zip to bin/Release, outside the NuGet package. Build it again by
+      # name here so the artifact always matches the package version even when the build script computed it.
+      - name: Build source maps zip (Release)
+        env:
+          VERSION: ${{ steps.collect.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="src/dymaptic.GeoBlazor/bin/Release/dymaptic.GeoBlazor.${VERSION}.sourcemaps.zip"
+          dotnet msbuild src/dymaptic.GeoBlazor/dymaptic.GeoBlazor.csproj \
+            -t:CreateGeoBlazorSourceMapsZip \
+            -p:Configuration=Release \
+            -p:GeoBlazorVersion="$VERSION" \
+            -p:GeneratePackage=false \
+            -p:GenerateXmlComments=false \
+            -p:GenerateDocs=false \
+            -p:ShowScriptDialogs=false \
+            -nologo -v:minimal
+          if [ ! -f "$zip" ]; then
+            echo "::error::$zip was not produced. A Release package without hosted source maps leaves its sourceMappingURL comments pointing at a missing zip."
+            exit 1
+          fi
+          mkdir -p artifacts/sourcemaps
+          cp "$zip" artifacts/sourcemaps/
+
+      # BuildTests (category AutomationExclude) re-runs the whole build script, so it is excluded here, as it is
+      # from the browser-test automation.
+      - name: Run unit tests
+        run: dotnet test test/dymaptic.GeoBlazor.Test.Unit/dymaptic.GeoBlazor.Test.Unit.csproj --filter "TestCategory!=AutomationExclude"
+
+      - name: Upload nuget artifact
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: nuget-package
+          retention-days: ${{ inputs.retention-days }}
+          path: ./artifacts/packages/dymaptic.GeoBlazor.*.nupkg
+
+      - name: Upload source maps artifact
+        uses: actions/upload-artifact@v4.6.0
+        with:
+          name: geoblazor-sourcemaps
+          retention-days: ${{ inputs.retention-days }}
+          path: ./artifacts/sourcemaps/dymaptic.GeoBlazor.*.sourcemaps.zip
+
+  # Restores the packed package into a consumer project and asserts on what it carries. The build job bumped
+  # the version in its own workspace, so the version is passed in instead of read from Directory.Build.props.
+  package-smoke-test:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.x
+
+      - name: Download package
+        uses: actions/download-artifact@v4.1.8
+        with:
+          name: nuget-package
+          path: artifacts/packages
+
+      - name: Run package smoke test
+        env:
+          PACKAGE_VERSION: ${{ needs.build.outputs.version }}
+        run: dotnet test test/dymaptic.GeoBlazor.Test.Package/dymaptic.GeoBlazor.Test.Package.csproj -c Release -p:GeoBlazorVersion="$PACKAGE_VERSION"

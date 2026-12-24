@@ -15,6 +15,11 @@ ij_xml_keep_line_breaks = true
 # RS0027: API with optional parameter(s) should have the most parameters amongst its public overloads
 dotnet_diagnostic.RS0027.severity = none
 
+# IDE1006: Naming rule violation. The naming rules below are declared at `warning`, but an IDE
+# analyzer does not run during `dotnet build` unless its own diagnostic severity is set, so the
+# naming rules stay inert (and never reach `TreatWarningsAsErrors`) without this line.
+dotnet_diagnostic.IDE1006.severity = warning
+
 #### Core EditorConfig Options ####
 
 # Indentation and spacing
@@ -233,23 +238,35 @@ csharp_preserve_single_line_statements = true
 
 # Naming rules
 
-dotnet_naming_rule.interface_should_be_begins_with_i.severity = suggestion
+dotnet_naming_rule.interface_should_be_begins_with_i.severity = warning
 dotnet_naming_rule.interface_should_be_begins_with_i.symbols = interface
 dotnet_naming_rule.interface_should_be_begins_with_i.style = begins_with_i
 
-dotnet_naming_rule.types_should_be_pascal_case.severity = suggestion
+dotnet_naming_rule.types_should_be_pascal_case.severity = warning
 dotnet_naming_rule.types_should_be_pascal_case.symbols = types
 dotnet_naming_rule.types_should_be_pascal_case.style = pascal_case
 
-dotnet_naming_rule.non_field_members_should_be_pascal_case.severity = suggestion
+dotnet_naming_rule.non_field_members_should_be_pascal_case.severity = warning
 dotnet_naming_rule.non_field_members_should_be_pascal_case.symbols = non_field_members
 dotnet_naming_rule.non_field_members_should_be_pascal_case.style = pascal_case
 
-dotnet_naming_rule.private_static_readonly_should_be_camel_case.severity = suggestion
+dotnet_naming_rule.private_static_readonly_should_be_camel_case.severity = warning
 dotnet_naming_rule.private_static_readonly_should_be_camel_case.symbols = private_static_readonly
 dotnet_naming_rule.private_static_readonly_should_be_camel_case.style = camel_case
 
-dotnet_naming_rule.public_fields_should_be_pascal_case.severity = suggestion
+# `dotnet_naming_symbols` cannot express "not static", so the private-instance-field rule further down
+# matches every private field an earlier rule has not already claimed, static ones included. The
+# `private_constants` and `private_static_readonly` rules are declared ahead of it for that reason: drop
+# either one and a private `const` or a `private static readonly` field is told to grow an underscore.
+dotnet_naming_rule.private_constants_should_be_pascal_case.severity = warning
+dotnet_naming_rule.private_constants_should_be_pascal_case.symbols = private_constants
+dotnet_naming_rule.private_constants_should_be_pascal_case.style = pascal_case
+
+dotnet_naming_rule.private_instance_fields_should_be_underscore_camel_case.severity = warning
+dotnet_naming_rule.private_instance_fields_should_be_underscore_camel_case.symbols = private_instance_fields
+dotnet_naming_rule.private_instance_fields_should_be_underscore_camel_case.style = underscore_camel_case
+
+dotnet_naming_rule.public_fields_should_be_pascal_case.severity = warning
 dotnet_naming_rule.public_fields_should_be_pascal_case.symbols = public_fields
 dotnet_naming_rule.public_fields_should_be_pascal_case.style = pascal_case
 
@@ -275,6 +292,10 @@ dotnet_naming_symbols.private_static_readonly.applicable_kinds = field
 dotnet_naming_symbols.private_static_readonly.applicable_accessibilities = private
 dotnet_naming_symbols.private_static_readonly.required_modifiers = static, readonly
 
+dotnet_naming_symbols.private_instance_fields.applicable_kinds = field
+dotnet_naming_symbols.private_instance_fields.applicable_accessibilities = private
+dotnet_naming_symbols.private_instance_fields.required_modifiers =
+
 dotnet_naming_symbols.public_fields.applicable_kinds = field
 dotnet_naming_symbols.public_fields.applicable_accessibilities = public
 dotnet_naming_symbols.public_fields.required_modifiers =
@@ -291,6 +312,10 @@ dotnet_naming_style.begins_with_i.required_suffix =
 dotnet_naming_style.begins_with_i.word_separator =
 dotnet_naming_style.begins_with_i.capitalization = pascal_case
 
+dotnet_naming_style.underscore_camel_case.required_prefix = _
+dotnet_naming_style.underscore_camel_case.required_suffix =
+dotnet_naming_style.underscore_camel_case.word_separator =
+dotnet_naming_style.underscore_camel_case.capitalization = camel_case
 dotnet_naming_style.camel_case.capitalization = camel_case
 dotnet_naming_style.camel_case.required_prefix =
 dotnet_naming_style.camel_case.required_suffix =

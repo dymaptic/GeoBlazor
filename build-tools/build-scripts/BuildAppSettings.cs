@@ -6,7 +6,7 @@
 //
 // Usage: dotnet BuildAppSettings.cs [options]
 //   -k, --api-key <key>        ArcGIS API key (required)
-//   -l, --license-key <key>    GeoBlazor license key (required)
+//   -l, --license-key <key>    GeoBlazor license key (optional; omitted or empty writes an empty key)
 //   -o, --output <path>        Output path(s) for appsettings.json (required, can specify multiple)
 //   -d, --docs-url <url>       Documentation URL (default: https://docs.geoblazor.com)
 //   -b, --bypass-key <key>     API bypass key for samples (optional)
@@ -15,7 +15,7 @@
 //   -h, --help                 Display help message
 //
 // Example:
-//   dotnet BuildAppSettings.cs -k "your-arcgis-key" -l "your-license" -o "./appsettings.json"
+//   dotnet BuildAppSettings.cs -k "your-arcgis-key" -o "./appsettings.json"
 //   dotnet BuildAppSettings.cs -k "key" -l "license" -o "./app1/appsettings.json" -o "./app2/appsettings.json"
 
 using System.Text;
@@ -97,7 +97,7 @@ if (help)
     Console.WriteLine();
     Console.WriteLine("Options:");
     Console.WriteLine("  -k, --api-key <key>        ArcGIS API key (required)");
-    Console.WriteLine("  -l, --license-key <key>    GeoBlazor license key (required)");
+    Console.WriteLine("  -l, --license-key <key>    GeoBlazor license key (optional)");
     Console.WriteLine("  -o, --output <path>        Output path(s) for appsettings.json (required, can specify multiple)");
     Console.WriteLine("  -d, --docs-url <url>       Documentation URL (default: https://docs.geoblazor.com)");
     Console.WriteLine("  -b, --bypass-key <key>     API bypass key for samples (optional)");
@@ -106,7 +106,7 @@ if (help)
     Console.WriteLine("  -h, --help                 Display this help message");
     Console.WriteLine();
     Console.WriteLine("Examples:");
-    Console.WriteLine("  dotnet BuildAppSettings.cs -k \"your-arcgis-key\" -l \"your-license\" -o \"./appsettings.json\"");
+    Console.WriteLine("  dotnet BuildAppSettings.cs -k \"your-arcgis-key\" -o \"./appsettings.json\"");
     Console.WriteLine("  dotnet BuildAppSettings.cs -k \"key\" -l \"license\" -o \"./app1/appsettings.json\" -o \"./app2/appsettings.json\"");
     return 0;
 }
@@ -115,12 +115,6 @@ if (help)
 if (string.IsNullOrWhiteSpace(arcGISApiKey))
 {
     Console.Error.WriteLine("Error: ArcGIS API key is required. Use -k or --api-key to specify.");
-    return 1;
-}
-
-if (string.IsNullOrWhiteSpace(licenseKey))
-{
-    Console.Error.WriteLine("Error: GeoBlazor license key is required. Use -l or --license-key to specify.");
     return 1;
 }
 
@@ -135,7 +129,9 @@ var sb = new StringBuilder();
 sb.AppendLine("{");
 sb.AppendLine($"  \"ArcGISApiKey\": \"{EscapeJsonString(arcGISApiKey)}\",");
 sb.AppendLine("  \"GeoBlazor\": {");
-sb.AppendLine($"    \"LicenseKey\": \"{EscapeJsonString(licenseKey)}\"");
+// A key is optional: GeoBlazor runs without one and only writes a registration message, so a missing key
+// writes an empty value instead of failing the build. CI passes none.
+sb.AppendLine($"    \"LicenseKey\": \"{EscapeJsonString(licenseKey ?? string.Empty)}\"");
 if (darkTheme)
 {
     sb.AppendLine(",");

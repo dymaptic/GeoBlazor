@@ -18,6 +18,8 @@
 **/.vscode/**/*
 .vs/
 .ionide/
+# JetBrains Rider run configurations
+**/.run/
 *.lscache
 
 ###############################################################################
@@ -376,8 +378,11 @@ healthchecksdb
 node_modules/
 .ntvs_analysis.dat
 package-lock.json
+# This repo uses npm, not pnpm; ignore stray pnpm artifacts
+pnpm-lock.yaml
+pnpm-workspace.yaml
 # Track the Core lockfile so `npm ci` works in Docker/CI builds (fresh checkout has no lockfile otherwise)
-!src/dymaptic.GeoBlazor.Core/package-lock.json
+!src/dymaptic.GeoBlazor/package-lock.json
 
 # Python
 __pycache__/
@@ -395,15 +400,15 @@ esBuild.hash
 .esbuild-record.json
 .esbuild-bundled-assets-record.json
 .csbuild-record.json
-/src/dymaptic.GeoBlazor.Core/.esbuild-timestamp.json
+/src/dymaptic.GeoBlazor/.esbuild-timestamp.json
 
 # Generated JS/assets (built from TypeScript)
-/src/dymaptic.GeoBlazor.Core/wwwroot/js/**/*
-/src/dymaptic.GeoBlazor.Core/wwwroot/assets/**/*
+/src/dymaptic.GeoBlazor/wwwroot/js/
+/src/dymaptic.GeoBlazor/wwwroot/assets/**/*
 /src/dymaptic.GeoBlazor.BundledAssets/wwwroot/assets/**/*
 
 # Documentation
-/src/dymaptic.GeoBlazor.Core/Documentation/**/*
+/src/dymaptic.GeoBlazor/Documentation/
 DefaultDocsLinks
 /docs/_site
 /docs/.sass-cache
@@ -413,31 +418,58 @@ DefaultDocsLinks
 /docs/.DS_Store
 
 # Test artifacts
-test/dymaptic.GeoBlazor.Core.Test.Automation/test.txt
-test/dymaptic.GeoBlazor.Core.Test.Automation/test-run.log
-test/dymaptic.GeoBlazor.Core.Test.Automation/coverage*
-test/dymaptic.GeoBlazor.Core.Test.Automation/history*
-test/dymaptic.GeoBlazor.Core.Test.Automation/unit-coverage*
-test/dymaptic.GeoBlazor.Core.Test.Automation/sgen-coverage*
-test/dymaptic.GeoBlazor.Core.Test.Automation/Summary.txt
+test/dymaptic.GeoBlazor.Test.Automation/test.txt
+test/dymaptic.GeoBlazor.Test.Automation/test-run.log
+test/dymaptic.GeoBlazor.Test.Automation/coverage*
+test/dymaptic.GeoBlazor.Test.Automation/history*
+test/dymaptic.GeoBlazor.Test.Automation/unit-coverage*
+test/dymaptic.GeoBlazor.Test.Automation/sgen-coverage*
+test/dymaptic.GeoBlazor.Test.Automation/Summary.txt
 CustomerTests.razor
+CustomerTests*
+CustomOutput/
+**/ServiceDependencies/*
 
 # Sample projects
-*/dymaptic.GeoBlazor.Core.Sample.Shared/wwwroot/pages/**/*
-*/dymaptic.GeoBlazor.Core.Sample.Wasm/dymaptic.GeoBlazor.Core.Sample.Wasm.csproj.user
-*/dymaptic.GeoBlazor.Core.Sample.Maui/Resources/Raw/*.html
-*/dymaptic.GeoBlazor.Core.Test/ScreenShots/**/*
-/samples/dymaptic.GeoBlazor.Core.Sample.TokenRefresh/dymaptic.GeoBlazor.Core.Sample.TokenRefresh/arcgis_token_cache.json
+*/dymaptic.GeoBlazor.Sample.Shared/wwwroot/pages/**/*
+*/dymaptic.GeoBlazor.Sample.Wasm/dymaptic.GeoBlazor.Sample.Wasm.csproj.user
+*/dymaptic.GeoBlazor.Sample.Maui/Resources/Raw/*.html
+*/dymaptic.GeoBlazor.Test/ScreenShots/**/*
+/samples/dymaptic.GeoBlazor.Sample.TokenRefresh/dymaptic.GeoBlazor.Sample.TokenRefresh/arcgis_token_cache.json
 
 # App settings (ignore all, then allow specific ones)
 **/wwwroot/appsettings.json
 **/wwwroot/appsettings.Development.json
 **/*.Maui/appsettings.json
-!/samples/dymaptic.GeoBlazor.Core.Sample.OAuth/dymaptic.GeoBlazor.Core.Sample.OAuth.Client/wwwroot/appsettings.json
-!/samples/dymaptic.GeoBlazor.Core.Sample.OAuth/dymaptic.GeoBlazor.Core.Sample.OAuth/appsettings.json
+# The MAUI template embeds this file as a resource, so it is template content, not app configuration
+!templates/content/GeoBlazorMauiAndWeb/GeoBlazorMauiAndWeb.Maui/appsettings.json
+# The WebAssembly template ships these placeholders: Development has the API-key file to edit, and
+# appsettings.json carries the auth-provider placeholders for the template's auth variants
+!templates/content/GeoBlazorWebAssemblyStandalone/wwwroot/appsettings.Development.json
+!templates/content/GeoBlazorWebAssemblyStandalone/wwwroot/appsettings.json
+!/samples/dymaptic.GeoBlazor.Sample.OAuth/dymaptic.GeoBlazor.Sample.OAuth.Client/wwwroot/appsettings.json
+!/samples/dymaptic.GeoBlazor.Sample.OAuth/dymaptic.GeoBlazor.Sample.OAuth/appsettings.json
 
 # Build tools
 build-tools/debug-output
+
+###############################################################################
+# Private-source guard (plan §0a)
+#
+# The public publish gate refuses anything named below, because it comes from the generator or from
+# the local editor. Ignore rules are necessary here and not sufficient: they stop a `git add`, and
+# they say nothing about a file that is already tracked.
+###############################################################################
+
+# The generator's run report, written into this tree by the generator
+CodeGenerationReport.md
+
+# The generator's parse caches
+ArcGISDefinitions/
+GeoBlazorMetaData/
+
+# Local editor history
+.history/
 
 # Legacy IDE paths (covered by global patterns above, kept for specificity)
 /src/.vs/**/*

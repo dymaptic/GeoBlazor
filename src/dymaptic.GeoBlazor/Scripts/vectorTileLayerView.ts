@@ -1,0 +1,70 @@
+import VectorTileLayerViewGenerated from './vectorTileLayerView.gb';
+// override generated code in this file
+// @ts-ignore This exists in ArcGIS SDK definition
+import type VectorTileLayerView from '@arcgis/core/views/layers/VectorTileLayerView';
+import {generateSerializableJson, hasValue} from './geoBlazor';
+export default class VectorTileLayerViewWrapper extends VectorTileLayerViewGenerated {
+    public component: VectorTileLayerView;
+    public geoBlazorId: string | null = null;
+    public viewId: string | null = null;
+    public layerId: string | null = null;
+
+    constructor(component: VectorTileLayerView) {
+        super(component);
+        this.component = component;
+    }
+
+    // region methods
+    async updateComponent(dotNetObject: any): Promise<void> {
+
+        if (hasValue(dotNetObject.visible)) {
+            this.component.visible = dotNetObject.visible;
+        }
+    }
+
+    async isFulfilled(): Promise<any> {
+        return this.component.isFulfilled();
+    }
+
+    async isRejected(): Promise<any> {
+        return this.component.isRejected();
+    }
+
+    async isResolved(): Promise<any> {
+        return this.component.isResolved();
+    }
+
+    async when(callback: any,
+        errback: any): Promise<any> {
+        const result = await this.component.when(callback,
+            errback);
+
+        return generateSerializableJson(result);
+    }
+
+    // region properties
+
+    async getLayer(): Promise<any> {
+        if (!hasValue(this.component.layer)) {
+            return null;
+        }
+
+        const {buildDotNetLayer} = await import('./layer');
+        return await buildDotNetLayer(this.component.layer, this.layerId, this.viewId);
+    }
+}
+
+export async function buildJsVectorTileLayerView(
+    _dotNetObject: any,
+    _layerId: string | null,
+    _viewId: string | null): Promise<any> {
+    // not used
+}
+
+export async function buildDotNetVectorTileLayerView(
+    jsObject: any,
+    layerId: string | null,
+    viewId: string | null): Promise<any> {
+    const { buildDotNetVectorTileLayerViewGenerated } = await import('./vectorTileLayerView.gb');
+    return await buildDotNetVectorTileLayerViewGenerated(jsObject, layerId, viewId);
+}

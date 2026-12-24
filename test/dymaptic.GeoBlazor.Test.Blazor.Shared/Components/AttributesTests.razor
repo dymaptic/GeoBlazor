@@ -1,0 +1,251 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [TestMethod]
+    public async Task TestCanSerializeAndDeserializeGuidAttributes(Action renderHandler)
+    {
+        MapView? mapView = null;
+        AddMapRenderFragment(
+		    @<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+		        <Map>
+		            <Basemap>
+		                <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+		            </Basemap>
+		        </Map>
+		    </MapView>);
+
+        await WaitForMapToRender();
+
+        Point point = new(0, 0);
+        Guid testGuid = Guid.NewGuid();
+        Graphic testGraphic = new Graphic(point,
+	        new SimpleMarkerSymbol(color: new MapColor("red"), size: 10),
+	        attributes: new AttributesDictionary(new Dictionary<string, object?>
+            {
+				{"GUID_ID", testGuid}
+            }));
+        await mapView!.AddGraphic(testGraphic);
+        await Task.Delay(1);
+        ScreenPoint? screenPoint = await mapView.ToScreen(point);
+        Assert.IsNotNull(screenPoint);
+        ViewHitTestResult? result = await mapView.HitTest(screenPoint);
+        Assert.IsNotNull(result);
+        GraphicHit graphicHit = (GraphicHit)result.Results.First();
+        Assert.AreEqual(testGuid, graphicHit.Graphic.Attributes["GUID_ID"]);
+    }
+
+    [TestMethod]
+    public async Task TestCanSerializeAndDeserializeFieldTypedAttributesOnFeatureLayer(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+        FeatureLayerView? layerView = null;
+
+        Graphic[] features =
+        [
+		    new(new Point(0, 0),
+		    attributes: new AttributesDictionary(new Dictionary<string, object?>
+                {
+                    {"OBJECTID", 1},
+                    {"GUID", Guid.NewGuid()},
+                    {"INT", 1234},
+                    {"DOUBLE", 123456.789},
+                    {"STRING", "string"},
+                    {"DATETIME", new DateTime(2021, 1, 1, 5, 34, 12)},
+                    {"DATE", new DateOnly(2021, 1, 1)},
+                    {"TIME", new TimeOnly(12, 34, 56)},
+                    {"TIMESTAMP", new DateTimeOffset(2021, 1, 1, 5, 34, 12, TimeSpan.Zero).ToUnixTimeMilliseconds()},
+                    {"DATETIMESTAMP", new DateTimeOffset(2021, 1, 1, 5, 34, 12, TimeSpan.Zero).ToUnixTimeMilliseconds()}
+                }))
+        ];
+
+        void OnLayerCreated(LayerViewCreateEvent evt)
+        {
+            if (evt.Layer is FeatureLayer)
+            {
+                layerView = evt.LayerView as FeatureLayerView;
+            }
+        }
+
+        AddMapRenderFragment(
+		    @<MapView class="map-view" OnViewRendered="renderHandler"
+                  OnViewLayerviewCreate="OnLayerCreated">
+		        <Map>
+		            <Basemap>
+		                <BasemapStyle Name="BasemapStyleName.ArcgisTopographicBase" />
+		            </Basemap>
+		            <FeatureLayer @ref="layer" Source="features"
+                          GeometryType="FeatureGeometryType.Point"
+		                          ObjectIdField="OBJECTID">
+		                <Field Name="OBJECTID" Type="FieldType.Oid" />
+		                <Field Name="GUID" Type="FieldType.Guid" />
+		                <Field Name="INT" Type="FieldType.Integer" />
+		                <Field Name="DOUBLE" Type="FieldType.Double" />
+		                <Field Name="STRING" Type="FieldType.String" />
+		                <Field Name="DATETIME" Type="FieldType.Date" />
+		                <Field Name="DATE" Type="FieldType.DateOnly" />
+		                <Field Name="TIME" Type="FieldType.TimeOnly" />
+		                <Field Name="TIMESTAMP" Type="FieldType.TimestampOffset" />
+		                <Field Name="DATETIMESTAMP" Type="FieldType.Date" />
+		            </FeatureLayer>
+		        </Map>
+		    </MapView>);
+
+        await WaitForMapToRender();
+        int tries = 100;
+        while (layerView is null && tries > 0)
+        {
+            await Task.Delay(100);
+            tries--;
+        }
+        Query? query = await layer!.CreateQuery();
+        Assert.IsNotNull(query);
+        query.OutFields = ["OBJECTID", "GUID", "INT", "DOUBLE", "STRING", "DATETIME", "DATE", "TIME", "TIMESTAMP", "DATETIMESTAMP"];
+        query.Where = "OBJECTID=1";
+        FeatureSet? result = await layer.QueryFeatures(query);
+        Assert.AreEqual(1, result!.Features!.Length);
+        Graphic queriedFeature = result.Features![0];
+        Assert.IsInstanceOfType<Guid>(queriedFeature.Attributes["GUID"]);
+        Assert.AreEqual(features[0].Attributes["GUID"], queriedFeature.Attributes["GUID"]);
+        Assert.IsInstanceOfType<int>(queriedFeature.Attributes["INT"]);
+        Assert.AreEqual(features[0].Attributes["INT"], queriedFeature.Attributes["INT"]);
+        Assert.IsInstanceOfType<double>(queriedFeature.Attributes["DOUBLE"]);
+        Assert.AreEqual(features[0].Attributes["DOUBLE"], queriedFeature.Attributes["DOUBLE"]);
+        Assert.IsInstanceOfType<string>(queriedFeature.Attributes["STRING"]);
+        Assert.AreEqual(features[0].Attributes["STRING"], queriedFeature.Attributes["STRING"]);
+        Assert.IsInstanceOfType<DateTime>(queriedFeature.Attributes["DATETIME"]);
+        Assert.AreEqual(features[0].Attributes["DATETIME"], queriedFeature.Attributes["DATETIME"]);
+        Assert.IsInstanceOfType<DateOnly>(queriedFeature.Attributes["DATE"]);
+        Assert.AreEqual(features[0].Attributes["DATE"], queriedFeature.Attributes["DATE"]);
+        Assert.IsInstanceOfType<TimeOnly>(queriedFeature.Attributes["TIME"]);
+        Assert.AreEqual(features[0].Attributes["TIME"], queriedFeature.Attributes["TIME"]);
+        Assert.IsInstanceOfType<DateTime>(queriedFeature.Attributes["TIMESTAMP"]);
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeMilliseconds((long)features[0].Attributes["TIMESTAMP"]!).DateTime, queriedFeature.Attributes["TIMESTAMP"]);
+        Assert.IsInstanceOfType<DateTime>(queriedFeature.Attributes["DATETIMESTAMP"]);
+        Assert.AreEqual(DateTimeOffset.FromUnixTimeMilliseconds((long)features[0].Attributes["DATETIMESTAMP"]!).DateTime, queriedFeature.Attributes["DATETIMESTAMP"]);
+    }
+
+    [TestMethod]
+    public async Task TestCanHitTestGraphicsWithAttributes(Action renderHandler)
+    {
+        MapView? view = null;
+        GraphicsLayer? layer = null;
+        AddMapRenderFragment(
+		    @<MapView @ref="view"
+		                  class="map-view"
+		                  OnViewRendered="renderHandler">
+		        <Map>
+		            <Basemap>
+		                <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+		            </Basemap>
+		            <GraphicsLayer @ref="layer" />
+		        </Map>
+		    </MapView>);
+
+        await WaitForMapToRender();
+
+        // Captured before any readback, so these are the values the application itself supplied.
+        DateTime expectedDateTime = new(2021, 1, 1, 5, 34, 12);
+        DateOnly expectedDate = new(2021, 1, 1);
+        TimeOnly expectedTime = new(12, 34, 56);
+
+        Graphic[] features =
+        [
+            new(new Point(0, 0),
+                attributes: new AttributesDictionary(new Dictionary<string, object?>
+                {
+                    {"OBJECTID", 1},
+                    {"GUID", Guid.NewGuid()},
+                    {"INT", 1234},
+                    {"DOUBLE", 123456.789},
+                    {"STRING", "string"},
+                    {"DATETIME", new DateTime(2021, 1, 1, 5, 34, 12)},
+                    {"DATE", new DateOnly(2021, 1, 1)},
+                    {"TIME", new TimeOnly(12, 34, 56)},
+                    {"TIMESTAMP", new DateTimeOffset(2021, 1, 1, 5, 34, 12, TimeSpan.Zero).ToUnixTimeMilliseconds()},
+                    {"DATETIMESTAMP", new DateTimeOffset(2021, 1, 1, 5, 34, 12, TimeSpan.Zero).ToUnixTimeMilliseconds()}
+                }))
+        ];
+        await layer!.Add(features);
+        ViewHitTestResult? hitTestResult = await view!.HitTest((Point)features[0].Geometry!);
+        Assert.IsNotNull(hitTestResult);
+        Graphic hitGraphic = hitTestResult.Results
+            .OfType<GraphicHit>()
+            .First(g => g.LayerId == layer.Id)
+            .Graphic;
+        Assert.AreEqual(features[0].Attributes["OBJECTID"], hitGraphic.Attributes["OBJECTID"]!);
+        Assert.AreEqual(features[0].Attributes["GUID"], hitGraphic.Attributes["GUID"]);
+        Assert.AreEqual(features[0].Attributes["INT"], hitGraphic.Attributes["INT"]!);
+        Assert.AreEqual(features[0].Attributes["DOUBLE"], hitGraphic.Attributes["DOUBLE"]);
+        Assert.AreEqual(features[0].Attributes["STRING"], hitGraphic.Attributes["STRING"]);
+        // A graphics layer defines no fields, so a date-time attribute reads back as the epoch milliseconds ArcGIS
+        // stores. The comparison goes through that representation instead of asserting a type the JavaScript round
+        // trip cannot carry.
+        Assert.AreEqual(expectedDateTime,
+            DateTimeOffset.FromUnixTimeMilliseconds((long)hitGraphic.Attributes["DATETIME"]!).DateTime);
+        Assert.AreEqual(expectedDate, DateOnly.FromDateTime((DateTime)hitGraphic.Attributes["DATE"]!));
+        Assert.AreEqual(expectedTime, TimeOnly.FromDateTime((DateTime)hitGraphic.Attributes["TIME"]!));
+
+        // The hit test reports the graphic to C# asynchronously, so it alone cannot prove the application's own
+        // values survived a readback. Reading an attribute back goes through the same reconciliation and is the
+        // deterministic exercise: the values and their CLR types must come out exactly as they went in.
+        await features[0].GetAttribute("DATE");
+
+        Assert.AreEqual(typeof(DateTime), features[0].Attributes["DATETIME"]!.GetType());
+        Assert.AreEqual(expectedDateTime, features[0].Attributes["DATETIME"]);
+        Assert.AreEqual(typeof(DateOnly), features[0].Attributes["DATE"]!.GetType());
+        Assert.AreEqual(expectedDate, features[0].Attributes["DATE"]);
+        Assert.AreEqual(typeof(TimeOnly), features[0].Attributes["TIME"]!.GetType());
+        Assert.AreEqual(expectedTime, features[0].Attributes["TIME"]);
+
+        // A genuine change still has to land. The change is made on the ArcGIS graphic, not through C#: SetAttribute
+        // writes the C# dictionary first, so it would prove nothing about the readback.
+        string graphicId = features[0].Id.ToString();
+        await AssertJavaScript("graphicReadbackAsserts.setGraphicAttributeInJavaScript",
+            args: [graphicId, "DATE", "2022-02-02"]);
+        await features[0].GetAttribute("DATE");
+        Assert.AreEqual(new DateTime(2022, 2, 2), features[0].Attributes["DATE"]);
+        Assert.AreEqual(features[0].Attributes["TIMESTAMP"], hitGraphic.Attributes["TIMESTAMP"]);
+        Assert.AreEqual(features[0].Attributes["DATETIMESTAMP"], hitGraphic.Attributes["DATETIMESTAMP"]);
+    }
+
+    [TestMethod]
+    public async Task TestCanUpdateAttributesOnRenderedGraphic(Action renderHandler)
+    {
+        MapView? mapView = null;
+        AddMapRenderFragment( 
+            @<MapView @ref="mapView" class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Point point = new(0, 0);
+        Guid testGuid = Guid.NewGuid();
+        Graphic testGraphic = new Graphic(point,
+            new SimpleMarkerSymbol(color: new MapColor("red"), size: 10),
+            attributes: new AttributesDictionary(new Dictionary<string, object?>
+            {
+                {"GUID_ID", testGuid}
+            }));
+        
+        await mapView!.AddGraphic(testGraphic);
+
+        await testGraphic.Attributes.AddOrUpdate("NEW_KEY", "NEW_VALUE");
+        ScreenPoint? screenPoint = await mapView.ToScreen(point);
+        Assert.IsNotNull(screenPoint);
+        await WaitForJsTimeout(100);
+        ViewHitTestResult? result = await mapView.HitTest(screenPoint);
+        Assert.IsNotNull(result);
+        GraphicHit graphicHit = (GraphicHit)result.Results.First();
+        Assert.AreEqual(testGuid, graphicHit.Graphic.Attributes["GUID_ID"]);
+        Assert.AreEqual("NEW_VALUE", graphicHit.Graphic.Attributes["NEW_KEY"]);
+    }
+}

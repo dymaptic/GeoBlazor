@@ -8,8 +8,7 @@
 //
 // Usage: dotnet BuildTemplates.cs [options]
 //   -i, --install                      Install templates after building
-//   -c, --core-version <version>       Override Core version (default: read from Directory.Build.props)
-//   -p, --pro-version <version>        Override Pro version (default: read from Directory.Build.props)
+//   -c, --core-version <version>       Override the library version (default: GeoBlazorVersion from Directory.Build.props)
 //   -t, --templates-dir <path>         Templates directory (default: auto-detect from script location)
 //   -bl --binlog <path>                Path to save binary log of the build process (default: none)
 //   -h, --help                         Display help message
@@ -17,7 +16,7 @@
 // Example:
 //   dotnet BuildTemplates.cs
 //   dotnet BuildTemplates.cs -i
-//   dotnet BuildTemplates.cs -c 5.0.0 -p 5.0.0 -i
+//   dotnet BuildTemplates.cs -c 5.0.0 -i
 
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
@@ -28,8 +27,18 @@ using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using Utilities;
 
-// Target frameworks to support
-int[] targetFrameworks = [8, 9, 10];
+// The NuGet package ID of the GeoBlazor library that every template references. This is the one place to
+// change when the package is renamed: the script stamps it into each template's PackageReference and
+// `_content/<id>` static-asset link. Namespaces in `@using` and `using` lines are separate and stay as they are.
+const string LibraryPackageId = "dymaptic.GeoBlazor";
+
+// Target frameworks to support. The library targets net10.0, so net10.0 is the floor; the web templates also
+// offer net11.0, which is the framework the stock ASP.NET Core 11 templates generate.
+int[] targetFrameworks = [10, 11];
+
+// MAUI ships its own workload, and there is no .NET 11 MAUI workload yet, so the two MAUI templates keep the
+// single framework that the installed stock MAUI templates offer.
+string[] net10OnlyTemplates = ["GeoBlazorMaui", "GeoBlazorMauiAndWeb"];
 
 // Package definitions
 string[] packages =
@@ -47,6 +56,7 @@ string[] packages =
     "Microsoft.EntityFrameworkCore.SqlServer",
     "Microsoft.AspNetCore.Components.WebAssembly.Authentication",
     "Microsoft.AspNetCore.Components.WebAssembly.DevServer",
+    "Microsoft.AspNetCore.Components.Gateway",
     "Microsoft.Authentication.WebAssembly.Msal"
 ];
 
@@ -66,13 +76,13 @@ Dictionary<string, string> packageToSymbol = new()
     ["Microsoft.EntityFrameworkCore.SqlServer"] = "EntityFrameworkCoreSqlServer",
     ["Microsoft.AspNetCore.Components.WebAssembly.Authentication"] = "WebAssemblyAuthentication",
     ["Microsoft.AspNetCore.Components.WebAssembly.DevServer"] = "WebAssemblyDevServer",
+    ["Microsoft.AspNetCore.Components.Gateway"] = "Gateway",
     ["Microsoft.Authentication.WebAssembly.Msal"] = "WebAssemblyMsal"
 };
 
 // Parse command line arguments
 bool install = false;
-string? coreVersionOverride = null;
-string? proVersionOverride = null;
+string? versionOverride = null;
 string? templatesDirOverride = null;
 bool help = false;
 bool binlog = false;
@@ -94,14 +104,7 @@ for (int i = 0; i < args.Length; i++)
         case "--core-version":
             if (i + 1 < args.Length)
             {
-                coreVersionOverride = args[++i];
-            }
-            break;
-        case "-p":
-        case "--pro-version":
-            if (i + 1 < args.Length)
-            {
-                proVersionOverride = args[++i];
+                versionOverride = args[++i];
             }
             break;
         case "-t":
@@ -127,27 +130,25 @@ if (help)
     Console.WriteLine();
     Console.WriteLine("Options:");
     Console.WriteLine("  -i, --install                      Install templates after building");
-    Console.WriteLine("  -c, --core-version <version>       Override Core version");
-    Console.WriteLine("  -p, --pro-version <version>        Override Pro version");
+    Console.WriteLine("  -c, --core-version <version>       Override the library version");
     Console.WriteLine("  -t, --templates-dir <path>         Templates directory path");
     Console.WriteLine("  -h, --help                         Display this help message");
     Console.WriteLine();
     Console.WriteLine("Examples:");
     Console.WriteLine("  dotnet BuildTemplates.cs");
     Console.WriteLine("  dotnet BuildTemplates.cs -i");
-    Console.WriteLine("  dotnet BuildTemplates.cs -c 5.0.0 -p 5.0.0 -i");
+    Console.WriteLine("  dotnet BuildTemplates.cs -c 5.0.0 -i");
     return 0;
 }
 
 string scriptDir = PathFinder.GetScriptsDirectory();
 
 // Scripts are in <repo root>/build-tools/build-scripts
-// Templates are in <repo root>/pro/templates
-// Core is at <repo root>/src and Pro is at <repo root>/pro/src
+// Templates are in <repo root>/templates
+// The library is at <repo root>/src
 string repoRoot = Path.GetFullPath(Path.Combine(scriptDir, "..", ".."));
-string templatesDir = templatesDirOverride ?? Path.Combine(repoRoot, "pro", "templates");
-string coreProjectDir = Path.Combine(repoRoot, "src", "dymaptic.GeoBlazor.Core");
-string proProjectDir = Path.Combine(repoRoot, "pro", "src", "dymaptic.GeoBlazor.Pro");
+string templatesDir = templatesDirOverride ?? Path.Combine(repoRoot, "templates");
+string coreProjectDir = Path.Combine(repoRoot, "src", "dymaptic.GeoBlazor");
 
 if (!Directory.Exists(templatesDir))
 {
@@ -155,11 +156,10 @@ if (!Directory.Exists(templatesDir))
     return 1;
 }
 
-// Determine versions
-string coreVersion = coreVersionOverride ?? string.Empty;
-string proVersion = proVersionOverride ?? string.Empty;
+// Determine the library version
+string libraryVersion = versionOverride ?? string.Empty;
 
-if (string.IsNullOrEmpty(coreVersion) || string.IsNullOrEmpty(proVersion))
+if (string.IsNullOrEmpty(libraryVersion))
 {
     string buildPropsPath = Path.Combine(templatesDir, "..", "Directory.Build.props");
     if (!File.Exists(buildPropsPath))
@@ -169,28 +169,19 @@ if (string.IsNullOrEmpty(coreVersion) || string.IsNullOrEmpty(proVersion))
     }
 
     var buildProps = XDocument.Load(buildPropsPath);
-    string? propsVersion = buildProps.Descendants("ProVersion").FirstOrDefault()?.Value;
+    string? propsVersion = buildProps.Descendants("GeoBlazorVersion").FirstOrDefault()?.Value;
 
     if (string.IsNullOrEmpty(propsVersion))
     {
-        Console.Error.WriteLine("Error: Could not read ProVersion from Directory.Build.props");
+        Console.Error.WriteLine("Error: Could not read GeoBlazorVersion from Directory.Build.props");
         return 1;
     }
 
-    // Use ProVersion for both Core and Pro (intentional - they should match for production releases)
-    if (string.IsNullOrEmpty(coreVersion))
-    {
-        coreVersion = propsVersion;
-    }
-    if (string.IsNullOrEmpty(proVersion))
-    {
-        proVersion = propsVersion;
-    }
+    libraryVersion = propsVersion;
 }
 
 Console.WriteLine("Updating GeoBlazor Templates");
-Console.WriteLine($"- Using Core Version: {coreVersion}");
-Console.WriteLine($"- Using Pro Version: {proVersion}");
+Console.WriteLine($"- Using Version: {libraryVersion}");
 Console.WriteLine();
 
 int step = 1;
@@ -203,20 +194,17 @@ string contentDir = Path.Combine(templatesDir, "content");
 string[] projectFiles = Directory.GetFiles(contentDir, "*.csproj", SearchOption.AllDirectories);
 
 // Use a 3-piece version for the package ref to make sure it references an actually deployed nuget version
-string packageVersion = Regex.Replace(proVersion, @"^(\d+\.\d+\.\d+)\.\d+(.*)$", "$1$2");
+string packageVersion = Regex.Replace(libraryVersion, @"^(\d+\.\d+\.\d+)\.\d+(.*)$", "$1$2");
 
 foreach (string projectFile in projectFiles)
 {
     string content = File.ReadAllText(projectFile);
     string originalContent = content;
 
-    // Update GeoBlazor Core and Pro versions
+    // Point the library PackageReference at the current package ID and version
     content = Regex.Replace(content,
-        @"<PackageReference Include=""dymaptic\.GeoBlazor\.Core"" Version=""[^""]*""",
-        $"<PackageReference Include=\"dymaptic.GeoBlazor.Core\" Version=\"{packageVersion}\"");
-    content = Regex.Replace(content,
-        @"<PackageReference Include=""dymaptic\.GeoBlazor\.Pro"" Version=""[^""]*""",
-        $"<PackageReference Include=\"dymaptic.GeoBlazor.Pro\" Version=\"{packageVersion}\"");
+        @"<PackageReference Include=""dymaptic\.GeoBlazor(?:\.(?:Core|Pro))?"" Version=""[^""]*""",
+        $"<PackageReference Include=\"{LibraryPackageId}\" Version=\"{packageVersion}\"");
 
     if (content != originalContent)
     {
@@ -224,6 +212,20 @@ foreach (string projectFile in projectFiles)
         content = Regex.Replace(content, @"(\r?\n)*\z", "");
         File.WriteAllText(projectFile, content);
         Console.WriteLine($"  Updated: {Path.GetFileName(projectFile)}");
+    }
+}
+
+// The `_content/<package id>` static-asset links live in Razor and HTML files, not the project files
+foreach (string markupFile in Directory.EnumerateFiles(contentDir, "*.*", SearchOption.AllDirectories)
+             .Where(f => f.EndsWith(".razor") || f.EndsWith(".html")))
+{
+    string markup = File.ReadAllText(markupFile);
+    string updated = Regex.Replace(markup, @"_content/dymaptic\.GeoBlazor(?:\.(?:Core|Pro))?(?!\.?[A-Za-z0-9])", $"_content/{LibraryPackageId}");
+
+    if (updated != markup)
+    {
+        File.WriteAllText(markupFile, updated);
+        Console.WriteLine($"  Updated: {Path.GetFileName(markupFile)}");
     }
 }
 
@@ -292,7 +294,13 @@ foreach (string configDir in templateConfigDirs)
         continue;
     }
 
-    int latestTf = targetFrameworks[^1];
+    // Compare the template root folder name itself rather than any ancestor in the absolute path, so a
+    // checkout that happens to sit under a folder named like a MAUI template cannot make a web template
+    // net10-only as well.
+    string templateRootName = Path.GetFileName(Path.GetDirectoryName(configDir)!) ?? string.Empty;
+    bool isNet10Only = net10OnlyTemplates.Contains(templateRootName, StringComparer.OrdinalIgnoreCase);
+    int[] frameworksForTemplate = isNet10Only ? [10] : targetFrameworks;
+    int latestTf = frameworksForTemplate[^1];
 
     // 1. Handle Framework symbol - add missing choices and update default
     JsonObject? frameworkSymbol = symbols["Framework"]?.AsObject();
@@ -302,7 +310,7 @@ foreach (string configDir in templateConfigDirs)
         JsonArray? choices = frameworkSymbol["choices"]?.AsArray();
         if (choices is not null)
         {
-            foreach (int tf in targetFrameworks)
+            foreach (int tf in frameworksForTemplate)
             {
                 string choiceValue = $"net{tf}.0";
                 bool exists = choices.Any(c => c?["choice"]?.GetValue<string>() == choiceValue);
@@ -360,7 +368,7 @@ foreach (string configDir in templateConfigDirs)
             continue;
         }
 
-        foreach (int tf in targetFrameworks)
+        foreach (int tf in frameworksForTemplate)
         {
             string? version = versions[tf];
             if (version is null)
@@ -463,13 +471,11 @@ string templateProjectPath = Path.Combine(templatesDir, "dymaptic.GeoBlazor.Temp
 // add ESBuild lock files to prevent from running ESBuild, which we don't need for the templates
 string esBuildLockFilePath = Path.Combine(coreProjectDir, "esBuild.lock");
 File.WriteAllText(esBuildLockFilePath, DateTime.Now.ToString("o"));
-string esBuildProLockFilePath = Path.Combine(proProjectDir, "esBuild.lock");
-File.WriteAllText(esBuildProLockFilePath, DateTime.Now.ToString("o"));
 
 List<string> templatesArgs = 
 [
     templateProjectPath, "-c", "Release",
-    $"/p:ProVersion={proVersion}",
+    $"/p:GeoBlazorVersion={libraryVersion}",
     "/p:GenerateDocs=false",
     "/p:GenerateXmlComments=false",
     "/p:GeneratePackage=false"
@@ -504,7 +510,7 @@ if (install)
     }
 
     string binDir = Path.Combine(templatesDir, "bin", "Release");
-    string packageName = $"dymaptic.GeoBlazor.Templates.{proVersion}.nupkg";
+    string packageName = $"dymaptic.GeoBlazor.Templates.{libraryVersion}.nupkg";
     string packagePath = Path.Combine(binDir, packageName);
 
     if (!File.Exists(packagePath))

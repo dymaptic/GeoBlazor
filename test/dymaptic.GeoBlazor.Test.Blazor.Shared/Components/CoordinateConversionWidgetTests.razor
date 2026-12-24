@@ -1,0 +1,48 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+#pragma warning disable CS0618 // These deprecated ArcGIS 5.1 members are declared intentionally.
+    [TestMethod]
+    public async Task TestCoordinateConversionWidgetRendersAndForwardsItsHideParameters(Action renderHandler)
+    {
+#pragma warning disable GeoBlazor_Untested
+        CoordinateConversionWidget? widget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <CoordinateConversionWidget @ref="widget"
+                                            Position="OverlayPosition.TopLeft"
+                                            Expanded="true"
+                                            HideCaptureButton="true"
+                                            HideSettingsButton="true" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(widget);
+        Assert.AreEqual(true, widget!.Expanded);
+        Assert.AreEqual(true, widget.HideCaptureButton);
+        Assert.AreEqual(true, widget.HideSettingsButton);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-coordinate-conversion");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot",
+            args: ["arcgis-coordinate-conversion", "top-left"]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-coordinate-conversion", "expanded", true]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-coordinate-conversion", "hideCaptureButton", true]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-coordinate-conversion", "hideSettingsButton", true]);
+    }
+#pragma warning restore GeoBlazor_Untested
+#pragma warning restore CS0618
+}

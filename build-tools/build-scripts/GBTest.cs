@@ -14,9 +14,12 @@
 //   -c, --configuration    Build configuration (default: Release)
 //   -f, --filter           Test filter expression passed to dotnet test
 //   -p, --percentage       Percentage of tests that must pass to be counted as successful (default 100%)
+//   -r, --render-mode      Browser lane: Server (default) or WebAssembly (sets RENDER_MODE)
 //       --cover            Enable code coverage collection (sets COVER=true)
 //       --container        Run tests in a container (sets USE_CONTAINER=true)
 //       --no-cache         Force Docker to rebuild containers without cache
+//       --dialog           Force the source-generator progress popup on
+//       --no-dialog        Force the source-generator progress popup off (default when output is redirected)
 
 using CliWrap;
 using System.Text.RegularExpressions;
@@ -30,6 +33,17 @@ bool noCache = false;
 string config = "Release";
 string? filter = null;
 int percentage = 100;
+
+// Null leaves RENDER_MODE to the environment or .env, which TestConfig reads (default Server).
+string? renderMode = null;
+
+// Whether to show the source-generator progress popup (Terminal.app on macOS, etc.).
+// Default: show it only when running interactively. When output is redirected — as it is
+// under Claude Code, CI, or `... | tee build.log` — the popup's tail window holds the
+// output pipe open, so the caller never sees the run finish until the popup is closed by
+// hand. Detecting a redirected stream lets a human still get the live popup while
+// automation does not hang. Override explicitly with --dialog / --no-dialog.
+bool showDialog = !Console.IsOutputRedirected;
 
 // Parse command-line arguments
 for (int i = 0; i < args.Length; i++)
@@ -48,14 +62,20 @@ for (int i = 0; i < args.Length; i++)
                                 -c, --configuration    Build configuration (default: Release)
                                 -f, --filter           Test filter expression passed to dotnet test
                                 -p, --percentage       Percentage of tests that must pass to be counted as successful (default 100%)
+                                -r, --render-mode      Browser lane: Server (default) or WebAssembly (sets RENDER_MODE)
                                     --cover            Enable code coverage collection (sets COVER=true)
                                     --container        Run tests in a container (sets USE_CONTAINER=true)
                                     --no-cache         Force Docker to rebuild containers without cache
+                                    --dialog           Force the source-generator progress popup on
+                                    --no-dialog        Force the source-generator progress popup off (default when output is redirected)
 
                               Examples:
                                 dotnet ./build-scripts/GBTest.cs
                                 dotnet ./build-scripts/GBTest.cs -c Debug
                                 dotnet ./build-scripts/GBTest.cs --filter "FullyQualifiedName~MapView"
+                                dotnet ./build-scripts/GBTest.cs --filter web --no-dialog
+                                dotnet ./build-scripts/GBTest.cs --filter web --render-mode WebAssembly --no-dialog
+                                dotnet ./build-scripts/GBTest.cs --filter "TestCategory~AutomationExclude"
                                 dotnet ./build-scripts/GBTest.cs --cover --container
                                 dotnet ./build-scripts/GBTest.cs --cover --container --no-cache
                               """);
@@ -73,6 +93,14 @@ for (int i = 0; i < args.Length; i++)
             noCache = true;
 
             break;
+        case "--dialog":
+            showDialog = true;
+
+            break;
+        case "--no-dialog":
+            showDialog = false;
+
+            break;
         case "-c":
         case "--configuration":
             if (i + 1 < args.Length)
@@ -86,6 +114,26 @@ for (int i = 0; i < args.Length; i++)
             if (i + 1 < args.Length)
             {
                 filter = args[++i];
+            }
+
+            break;
+        case "-r":
+        case "--render-mode":
+            if (i + 1 < args.Length)
+            {
+                renderMode = args[++i].Trim().ToLowerInvariant() switch
+                {
+                    "server" => "Server",
+                    "webassembly" or "wasm" => "WebAssembly",
+                    _ => null
+                };
+
+                if (renderMode is null)
+                {
+                    Console.WriteLine($"Unknown render mode '{args[i]}'. Use Server or WebAssembly.");
+
+                    return 1;
+                }
             }
 
             break;
@@ -114,9 +162,35 @@ Console.CancelKeyPress += (_, e) =>
 string scriptsDir = PathFinder.GetScriptsDirectory();
 
 string testProjectDir = Path.GetFullPath(
-    Path.Combine(scriptsDir, "..", "..", "test", "dymaptic.GeoBlazor.Core.Test.Automation"));
+    Path.Combine(scriptsDir, "..", "..", "test", "dymaptic.GeoBlazor.Test.Automation"));
 
-string testProjectFilePath = Path.Combine(testProjectDir, "dymaptic.GeoBlazor.Core.Test.Automation.csproj");
+string testProjectFilePath = Path.Combine(testProjectDir, "dymaptic.GeoBlazor.Test.Automation.csproj");
+
+// "web" is a harness-only routing keyword, not an MTP filter. If it is forwarded to the test
+// host as `--filter web`, MTP treats it as a fully-qualified-name substring match; because no
+// generated test class is prefixed "WEB_" (they are CORE_/PRO_), that ran only the handful of
+// tests with "Web" literally in their name (WebMapTests, *RendersAsWebComponent, *WebMercator*)
+// instead of the whole web suite. Route the scope to the harness via the WEB_ONLY environment
+// variable (which TestConfig reads), and pass the unattended category exclusion to the host so
+// discovery, execution, and accounting select the same web tests. "core"/"pro" are left as-is:
+// they align with MTP's substring filter through the CORE_/PRO_ class prefixes.
+//
+// The composed filter is `(<requested>)&TestCategory!~AutomationExclude`. MTP accepts `&` and `|`
+// between conditions here, and a test carrying no category satisfies the negated half, so the
+// composition keeps ordinary tests and drops only the excluded ones. Verified against MSTest 4.0.2
+// with `--list-tests`: `FullyQualifiedName~WebMapTests` lists every test in that class, and the same
+// filter combined with the exclusion lists only the ones that do not carry the category.
+string? requestedFilter = filter;
+bool webOnly = requestedFilter is not null && requestedFilter.Equals("web", StringComparison.OrdinalIgnoreCase);
+filter = BrowserTestFilter.ApplyAutomationExclusion(requestedFilter);
+
+// The run is only as correct as this compiled copy of the script. An out-of-date GBTest.dll was what
+// let an unattended web run execute the AutomationExclude tests: it applied no category filter, so the
+// host discovered and ran them. Say which filter this process actually sends, and say when the process
+// is old, instead of leaving both to be inferred from a result that looks like a test defect.
+WarnIfCompiledScriptIsStale(scriptsDir);
+Console.WriteLine($"Requested filter: {requestedFilter ?? "(none)"}");
+Console.WriteLine($"Test host filter: {filter ?? "(none)"}" + (webOnly ? " [web-only run]" : string.Empty));
 
 // Build the argument list for `dotnet run`
 List<string> buildArgs =
@@ -124,7 +198,11 @@ List<string> buildArgs =
     "--project", testProjectFilePath,
     "-c", config,
     "--ignore-exit-code", "2",
-    "-v:n"
+    "-v:n",
+    // Pass the resolved dialog setting through to the build's source generators.
+    // Always explicit so behavior is deterministic and does not depend on an ambient
+    // ShowScriptDialogs environment variable. See the showDialog default above.
+    $"/p:ShowScriptDialogs={(showDialog ? "true" : "false")}"
 ];
 
 if (filter != null)
@@ -141,11 +219,48 @@ environmentVariables["USE_CONTAINER"] = container ? "true" : "false";
 
 environmentVariables["NO_CACHE"] = noCache ? "true" : "false";
 
+// Propagate the dialog decision to the test host itself, not just the build's source generators.
+// /p:ShowScriptDialogs (above) only governs the generators during the build; the harness decides
+// at runtime whether to launch the ConsoleDialog popup from TestConfig.Initialize via the
+// SHOW_DIALOG config value. Without this, --no-dialog still let the harness open the popup, whose
+// window inherits this process's stdout pipe and holds it open — so GBTest hung long after the
+// tests finished (until the dialog's own timeout) and never printed its summary.
+environmentVariables["SHOW_DIALOG"] = showDialog ? "true" : "false";
+environmentVariables["GBTEST_MANAGED_FILTER"] = "true";
+environmentVariables["GBTEST_REQUESTED_FILTER"] = requestedFilter;
+
+if (webOnly)
+{
+    environmentVariables["WEB_ONLY"] = "true";
+}
+
+// Only an explicit flag overrides the lane; otherwise an ambient RENDER_MODE still applies.
+if (renderMode is not null)
+{
+    environmentVariables["RENDER_MODE"] = renderMode;
+}
+
+string renderModeSource = renderMode
+    ?? Environment.GetEnvironmentVariable("RENDER_MODE")
+    ?? "(.env or default Server)";
+Console.WriteLine($"Render mode: {renderModeSource}");
+
 // Execute the test project
 TestProgress progress = new();
 
-await RunDotnetCommandWithOutputAsync(testProjectDir, "run", buildArgs, environmentVariables, cts.Token, forceCts.Token,
-    progress);
+// The summary below is scraped from the test project's log file, which the harness rewrites whenever it
+// runs. A run that discovers no tests never starts the harness, so it leaves the previous run's log in
+// place, and this process then reports a pass or a failure that belongs to a different run. Remove the
+// file first, so "no log" means "this run wrote no results" rather than "the last run was fine".
+string testOutputLogPath = Path.Combine(testProjectDir, "test-run.log");
+
+if (File.Exists(testOutputLogPath))
+{
+    File.Delete(testOutputLogPath);
+}
+
+int exitCode = await RunDotnetCommandWithOutputAsync(testProjectDir, "run", buildArgs, environmentVariables,
+    cts.Token, forceCts.Token, progress);
 
 Console.WriteLine("FINAL SUMMARY");
 Console.WriteLine("-------------------------------------------------------");
@@ -170,9 +285,6 @@ if (progress.WasCancelled)
 }
 else
 {
-    // Read the test output log
-    string testOutputLogPath = Path.Combine(testProjectDir, "test-run.log");
-
     Regex finalCountRegex = new(@"^.*FINAL_SUMMARY: PASSED TESTS: (?<passed>\d+) / (?<total>\d+)\s*$");
 
     bool summaryFound = false;
@@ -225,6 +337,23 @@ else
             failed = true;
         }
     }
+
+    // The exit code outranks the scraped summary: MSTest exits non-zero when a suite aborts without
+    // recording per-test results, which is exactly when FINAL_SUMMARY can still read as a pass.
+    if (exitCode != 0)
+    {
+        if (exitCode == 8)
+        {
+            Console.WriteLine("No tests ran: the test host discovered zero tests for the filter above "
+                + "(MSTest reports that as exit code 8). Check the filter, and note that an unattended run "
+                + "drops tests marked AutomationExclude even when a name filter selects them.");
+        }
+
+        Console.WriteLine($"TEST RUN FAILED: the test process exited with code {exitCode}, so at least "
+            + "one suite did not run to completion even if the summary above looks clean. Review the "
+            + "test output for the root cause.");
+        failed = true;
+    }
 }
 
 if (failed)
@@ -236,6 +365,45 @@ return 0;
 
 
 /// <summary>
+///     Warns when this process is a compiled copy of the harness that is older than its own sources.
+/// </summary>
+/// <remarks>
+///     GBTest runs as a compiled script under <c>build-tools/&lt;platform&gt;/GBTest.dll</c>, and a change to
+///     <c>GBTest.cs</c> or to <c>utilities/BrowserTestFilter.cs</c> does nothing until ScriptBuilder runs.
+///     A stale binary keeps the old logic silently, which is how a run once reported itself as
+///     filtered while launching every test in the assembly.
+/// </remarks>
+static void WarnIfCompiledScriptIsStale(string scriptsDir)
+{
+    // The path this process was started from: the compiled script when GBTest runs as a DLL, the temp
+    // copy when it runs as a file-based app, and the executable when it is published single-file.
+    string? compiledPath = Environment.GetCommandLineArgs().FirstOrDefault();
+    string buildToolsDir = Path.GetFullPath(Path.Combine(scriptsDir, ".."));
+
+    if (compiledPath is null
+        || !File.Exists(compiledPath)
+        || !Path.GetFullPath(compiledPath).StartsWith(buildToolsDir, StringComparison.OrdinalIgnoreCase))
+    {
+        return;
+    }
+
+    DateTime compiledAt = File.GetLastWriteTimeUtc(compiledPath);
+
+    string[] sources =
+    [
+        Path.Combine(scriptsDir, "GBTest.cs"),
+        Path.GetFullPath(Path.Combine(scriptsDir, "..", "utilities", "BrowserTestFilter.cs"))
+    ];
+
+    foreach (string source in sources.Where(s => File.Exists(s) && (File.GetLastWriteTimeUtc(s) > compiledAt)))
+    {
+        Console.WriteLine($"WARNING: {compiledPath} is older than {source}. This is an out-of-date copy "
+            + "of the harness, so its filter and reporting logic may not be the logic in the source. "
+            + $"Rebuild it with 'dotnet {Path.Combine(scriptsDir, "ScriptBuilder.cs")} GBTest.cs'.");
+    }
+}
+
+/// <summary>
 /// Runs a dotnet command and captures both stdout and stderr output.
 /// Output is written to the console in real-time.
 /// Handles Ctrl+C by forwarding the kill signal to the child process.
@@ -244,23 +412,30 @@ return 0;
 /// <param name="command">The dotnet command (e.g., "build", "restore").</param>
 /// <param name="args">The arguments to pass to the command.</param>
 /// <param name="environmentVariables">Optional environment variables to set for the process.</param>
-/// <returns>The exit code of the process.</returns>
-static async Task RunDotnetCommandWithOutputAsync(string workingDirectory,
+/// <returns>The exit code of the process, or -1 if the run was cancelled.</returns>
+static async Task<int> RunDotnetCommandWithOutputAsync(string workingDirectory,
     string command, IEnumerable<string> args, Dictionary<string, string?>? environmentVariables,
     CancellationToken cancellationToken, CancellationToken forceCancellationToken, TestProgress progress)
 {
     bool summaryStarted = false;
     bool testLineMatched = false;
-    bool supportsCursorManipulation = true;
+    // Cursor manipulation (overwriting the previous progress line in place) only makes sense on an
+    // interactive terminal. When output is redirected — Claude Code, CI, `... | tee build.log` —
+    // Console.GetCursorPosition().Top comes back 0, so `cursorTop - 1` is -1 and SetCursorPosition
+    // throws ArgumentOutOfRangeException, which previously crashed GBTest (exit 134) right before it
+    // printed its final summary. In that case just let each progress update print on its own line.
+    bool supportsCursorManipulation = !Console.IsOutputRedirected;
     ConsoleColor defaultColor = Console.ForegroundColor;
     Regex testLineRegex = new(@"^\[\+(?<passed>\d+)\/x(?<failed>\d+)\/\?(?<skipped>\d+)\] (?<content>.*)$");
 
     try
     {
-        await Cli.Wrap("dotnet")
+        CommandResult result = await Cli.Wrap("dotnet")
             .WithArguments($"{command} {string.Join(" ", args.Where(a => !string.IsNullOrWhiteSpace(a)))}")
             .WithWorkingDirectory(workingDirectory)
             .WithEnvironmentVariables(environmentVariables ?? [])
+            // Read the exit code instead of letting CliWrap throw an uncaught CommandExecutionException.
+            .WithValidation(CommandResultValidation.None)
             .WithStandardOutputPipe(PipeTarget.ToDelegate(line =>
             {
                 if (!string.IsNullOrWhiteSpace(line) && !summaryStarted)
@@ -278,13 +453,19 @@ static async Task RunDotnetCommandWithOutputAsync(string workingDirectory,
                         {
                             try
                             {
-                                // Move cursor up and clear the previous line
+                                // Move cursor up and clear the previous line. Guard against a
+                                // non-positive cursor position (top row / edge cases) so we never
+                                // pass a negative row to SetCursorPosition.
                                 int cursorTop = Console.GetCursorPosition().Top;
-                                Console.SetCursorPosition(0, cursorTop - 1);
-                                Console.Write(new string(' ', Console.WindowWidth));
-                                Console.SetCursorPosition(0, cursorTop - 1);
+
+                                if (cursorTop > 0)
+                                {
+                                    Console.SetCursorPosition(0, cursorTop - 1);
+                                    Console.Write(new string(' ', Console.WindowWidth));
+                                    Console.SetCursorPosition(0, cursorTop - 1);
+                                }
                             }
-                            catch (IOException)
+                            catch (Exception ex) when (ex is IOException or ArgumentOutOfRangeException)
                             {
                                 supportsCursorManipulation = false;
 
@@ -335,11 +516,15 @@ static async Task RunDotnetCommandWithOutputAsync(string workingDirectory,
                 }
             }))
             .ExecuteAsync(forceCancellationToken, cancellationToken);
+
+        return result.ExitCode;
     }
     catch (OperationCanceledException)
     {
         progress.WasCancelled = true;
         Console.WriteLine("Test run was canceled.");
+
+        return -1;
     }
 }
 

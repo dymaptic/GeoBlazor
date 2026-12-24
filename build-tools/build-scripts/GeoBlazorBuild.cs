@@ -3,10 +3,8 @@
 #:package Polly.Core@8.6.5
 #:project ../utilities/Utilities.csproj
 
-// GeoBlazorBuild - Primary build script for GeoBlazor and GeoBlazor Pro
+// GeoBlazorBuild - Primary build script for the GeoBlazor library
 // Usage: dotnet GeoBlazorBuild.dll [options] or ./GeoBlazorBuild.exe [options]
-//   -pro                               Build GeoBlazor Pro as well as Core (default is false)
-//   -po,  --pro-only                   Build only GeoBlazor Pro, skipping Core (implies -pro, default is false)
 //   -pub, --publish-version            Truncate the build version to 3 digits for NuGet (default is false)
 //   -docs, --generate-docs             Generate documentation files for the docs site (default is false)
 //   -xml, --generate-xml               Generate the XML comments for intellisense (default is false)
@@ -29,14 +27,11 @@ using Utilities;
 // Get the script cs file path, that way we can run this script from either the CS file or the Executable
 string scriptsDir = PathFinder.GetScriptsDirectory();
 
-// Scripts folder is at <repo root>/build-tools/build-scripts/, Core root is the repo root, and Pro is in <repo root>/pro/
+// Scripts folder is at <repo root>/build-tools/build-scripts/, and the library root is the repo root
 string coreRepoRoot = Path.GetFullPath(Path.Combine(scriptsDir, "..", ".."));
-string proRepoRoot = Path.Combine(coreRepoRoot, "pro");
 
 string corePropsPath = Path.Combine(coreRepoRoot, "Directory.Build.props");
-string coreProjectPath = Path.Combine(coreRepoRoot, "src", "dymaptic.GeoBlazor.Core");
-string proPropsPath = Path.Combine(proRepoRoot, "Directory.Build.props");
-string proProjectPath = Path.Combine(proRepoRoot, "src", "dymaptic.GeoBlazor.Pro");
+string coreProjectPath = Path.Combine(coreRepoRoot, "src", "dymaptic.GeoBlazor");
 
 DateTime scriptStartTime = DateTime.Now;
 
@@ -45,8 +40,6 @@ Environment.SetEnvironmentVariable("MSBUILDUSESERVER", "1");
 Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "1");
 
 // Parse command line arguments
-bool pro = false;
-bool core = true; // Core builds by default, Pro is opt-in
 bool publishVersion = false;
 bool generateDocs = false;
 bool generateXmlComments = false;
@@ -66,17 +59,6 @@ for (int i = 0; i < args.Length; i++)
 
     switch (arg)
     {
-        case "-pro":
-        case "--pro":
-            pro = true;
-
-            break;
-        case "-po":
-        case "--pro-only":
-            pro = true;
-            core = false;
-
-            break;
         case "-pub":
         case "--publish-version":
             publishVersion = true;
@@ -125,7 +107,7 @@ for (int i = 0; i < args.Length; i++)
 
                 if (version.Trim('"') == "current")
                 {
-                    customVersion = ReadCurrentVersion(corePropsPath, "CoreVersion");
+                    customVersion = ReadCurrentVersion(corePropsPath, "GeoBlazorVersion");
                 }
                 else
                 {
@@ -159,11 +141,6 @@ if (help)
     Console.WriteLine("GeoBlazor Build Script");
     Console.WriteLine();
     Console.WriteLine("Parameters:");
-    Console.WriteLine("  -pro                               Build GeoBlazor Pro as well as Core (default is false)");
-
-    Console.WriteLine(
-        "  -po,  --pro-only                   Build only GeoBlazor Pro, skipping Core (implies -pro, default is false)");
-
     Console.WriteLine(
         "  -pub, --publish-version            Truncate the build version to 3 digits for NuGet (default is false)");
 
@@ -226,7 +203,6 @@ Console.CancelKeyPress += async (_, e) =>
 
 Console.WriteLine("Starting GeoBlazor Build Script");
 Console.WriteLine($"Fast (incremental dev) Build: {fast}");
-Console.WriteLine($"Pro Build: {pro}");
 Console.WriteLine($"Set NuGet Publish Version Build: {publishVersion}");
 Console.WriteLine($"Generate Documentation Files: {generateDocs}");
 Console.WriteLine($"Generate XML Documentation: {generateXmlComments}");
@@ -247,14 +223,12 @@ try
     // Fast mode reads the current version without bumping (writing props breaks incrementality).
     if (fast && !customVersionSet)
     {
-        version = pro
-            ? ReadCurrentVersion(proPropsPath, "ProVersion")
-            : ReadCurrentVersion(corePropsPath, "CoreVersion");
+        version = ReadCurrentVersion(corePropsPath, "GeoBlazorVersion");
     }
 
     // STEP: Stop the Analyzers running in your IDE, so the build can continue
     GbCli.WriteStepHeader(step, "Preparing Build Environment. Stopping IDE Analyzers.");
-    ProcessKiller.KillByProcessOrFileName("dymaptic.GeoBlazor.Core.Analyzers.dll");
+    ProcessKiller.KillProcessesLoadingModuleUnderRoot("dymaptic.GeoBlazor.Analyzers.dll", coreRepoRoot);
 
     GbCli.WriteStepCompleted(step, stepStartTime);
     step++;
@@ -266,27 +240,25 @@ try
         // STEP: Clean old build artifacts
         GbCli.WriteStepHeader(step, "Cleaning old build artifacts");
 
+        // Docker redirects obj/ to a persistent cache mount (GBObjCacheRoot, see Directory.Build.props).
+        // `dotnet clean` has no implicit restore and fails (NETSDK1005) on a cached project.assets.json
+        // written for an older TargetFramework. The container starts from freshly-copied source with no
+        // bin/, so skip clean there; the explicit restore below regenerates the assets file.
+        bool objCacheRedirected = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("GBObjCacheRoot"));
+
         List<Task> cleanTasks = [];
 
-        cleanTasks.Add(ProcessRunner.RunDotnetCommand(coreProjectPath, "clean", null, cts.Token,
-            $"\"{Path.Combine(coreProjectPath, "dymaptic.GeoBlazor.Core.csproj")}\""));
+        if (!objCacheRedirected)
+        {
+            cleanTasks.Add(ProcessRunner.RunDotnetCommand(coreProjectPath, "clean", null, cts.Token,
+                $"\"{Path.Combine(coreProjectPath, "dymaptic.GeoBlazor.csproj")}\""));
+        }
+
         cleanTasks.Add(Task.Run(() => DeleteDirectoryIfExists(Path.Combine(coreProjectPath, "bin"))));
+        // No-op when objCacheRedirected: the real obj/ lives under GBObjCacheRoot and is kept on purpose.
         cleanTasks.Add(Task.Run(() => DeleteDirectoryIfExists(Path.Combine(coreProjectPath, "obj"))));
         cleanTasks.Add(Task.Run(() => DeleteDirectoryContentsIfExists(Path.Combine(coreProjectPath, "wwwroot", "js"))));
         cleanTasks.Add(Task.Run(() => DeleteFileIfExists(Path.Combine(coreProjectPath, "esBuild.lock"))));
-
-        if (pro)
-        {
-            cleanTasks.Add(ProcessRunner.RunDotnetCommand(proProjectPath, "clean", null, cts.Token,
-                $"\"{Path.Combine(proProjectPath, "dymaptic.GeoBlazor.Pro.csproj")}\""));
-            cleanTasks.Add(Task.Run(() => DeleteDirectoryIfExists(Path.Combine(proProjectPath, "bin"))));
-            cleanTasks.Add(Task.Run(() => DeleteDirectoryIfExists(Path.Combine(proProjectPath, "obj"))));
-
-            cleanTasks.Add(
-                Task.Run(() => DeleteDirectoryContentsIfExists(Path.Combine(proProjectPath, "wwwroot", "js"))));
-            cleanTasks.Add(Task.Run(() => DeleteFileIfExists(Path.Combine(proProjectPath, "esBuild.lock"))));
-        }
-
         await Task.WhenAll(cleanTasks);
 
         GbCli.WriteStepCompleted(step, stepStartTime);
@@ -300,44 +272,11 @@ try
         GbCli.WriteStepHeader(step, "Updating Library Versions");
 
         XDocument coreProps = XDocument.Load(corePropsPath);
-        string? currentCoreVersion = coreProps.Root?.Element("PropertyGroup")?.Element("CoreVersion")?.Value;
+        string? currentCoreVersion = coreProps.Root?.Element("PropertyGroup")?.Element("GeoBlazorVersion")?.Value;
 
-        string newCoreVersion = await BumpVersionAsync(coreRepoRoot, publishVersion, false);
+        string newCoreVersion = await BumpVersionAsync(coreRepoRoot, publishVersion);
 
-        if (pro)
-        {
-            XDocument proProps = XDocument.Load(proPropsPath);
-            string? currentProVersion = proProps.Root?.Element("PropertyGroup")?.Element("ProVersion")?.Value;
-
-            version = await BumpVersionAsync(proRepoRoot, publishVersion, true);
-
-            // Compare versions and use the higher one
-            if ((CompareVersions(newCoreVersion, version) > 0) &&
-                (CompareVersions(currentCoreVersion ?? "0.0.0", currentProVersion ?? "0.0.0") > 0))
-            {
-                version = newCoreVersion;
-            }
-            else if (CompareVersions(newCoreVersion, version) < 0)
-            {
-                Console.WriteLine($"Core version ({newCoreVersion}) and Pro version ({version
-                }) do not match after bumping. Please ensure both versions are the same in Directory.Build.props.");
-            }
-
-            if (currentProVersion == version)
-            {
-                Console.WriteLine($"Pro Version is already set to {version}, no update needed.");
-            }
-            else
-            {
-                Console.WriteLine($"Updating Pro Version from {currentProVersion} to {version}");
-                proProps.Root?.Element("PropertyGroup")?.SetElementValue("ProVersion", version);
-                proProps.Save(proPropsPath);
-            }
-        }
-        else
-        {
-            version = newCoreVersion;
-        }
+        version = newCoreVersion;
 
         if (currentCoreVersion == version)
         {
@@ -346,7 +285,7 @@ try
         else
         {
             Console.WriteLine($"Updating Core Version from {currentCoreVersion} to {version}");
-            coreProps.Root?.Element("PropertyGroup")?.SetElementValue("CoreVersion", version);
+            coreProps.Root?.Element("PropertyGroup")?.SetElementValue("GeoBlazorVersion", version);
             coreProps.Save(corePropsPath);
         }
 
@@ -355,170 +294,81 @@ try
     }
 
     // Core-specific steps
-    if (core)
+    // STEP: Restore .NET packages for Core
+    stepStartTime = DateTime.Now;
+    GbCli.WriteStepHeader(step, "Restoring GeoBlazor Core .NET Packages");
+
+    // The restore triggers ESBuild, so it must receive the same effective version as the build step and the
+    // sourcemaps zip target. Otherwise a `-v` build embeds the Directory.Build.props version in the map URLs.
+    await ProcessRunner.RunDotnetCommand(coreProjectPath, "restore", null, cts.Token,
+        [$"/p:Configuration={configuration}", $"/p:GeoBlazorVersion={version}"]);
+
+    GbCli.WriteStepCompleted(step, stepStartTime);
+    step++;
+
+    // STEP: Build Core Project and NuGet Package
+    stepStartTime = DateTime.Now;
+    GbCli.WriteStepHeader(step, package ? "Building Core Project and NuGet Package" : "Building Core Project");
+
+    List<string> coreBuildArgs =
+    [
+        "dymaptic.GeoBlazor.csproj",
+        "--no-restore",
+        "-c",
+        configuration,
+        $"/p:GenerateDocs={generateDocs.ToString().ToLower()}",
+        $"/p:GenerateXmlComments={generateXmlComments.ToString().ToLower()}",
+        $"/p:GeoBlazorVersion={version}",
+        $"/p:GeneratePackage={package.ToString().ToLower()}",
+        "/p:ShowScriptDialogs=false"
+    ];
+
+    if (binlog)
     {
-        // STEP: Restore .NET packages for Core
-        stepStartTime = DateTime.Now;
-        GbCli.WriteStepHeader(step, "Restoring GeoBlazor Core .NET Packages");
-
-        await ProcessRunner.RunDotnetCommand(coreProjectPath, "restore", null, cts.Token);
-
-        GbCli.WriteStepCompleted(step, stepStartTime);
-        step++;
-
-        // STEP: Build Core Project and NuGet Package
-        stepStartTime = DateTime.Now;
-        GbCli.WriteStepHeader(step, package ? "Building Core Project and NuGet Package" : "Building Core Project");
-
-        List<string> coreBuildArgs =
-        [
-            "dymaptic.GeoBlazor.Core.csproj",
-            "--no-restore",
-            "-c",
-            configuration,
-            $"/p:GenerateDocs={generateDocs.ToString().ToLower()}",
-            $"/p:GenerateXmlComments={generateXmlComments.ToString().ToLower()}",
-            $"/p:CoreVersion={version}",
-            $"/p:GeneratePackage={package.ToString().ToLower()}",
-            "/p:ShowScriptDialogs=false"
-        ];
-
-        if (binlog)
-        {
-            coreBuildArgs.Add($"-bl:\"{Path.Combine(coreRepoRoot, $"core_build_{configuration.ToLower()}.binlog")}\"");
-        }
-
-        Console.WriteLine($"Executing 'dotnet build {string.Join(" ", coreBuildArgs)}'");
-
-        await ProcessRunner.RunDotnetCommand(coreProjectPath, "build", null, cts.Token, coreBuildArgs);
-
-        // Verify JavaScript files were created
-        string coreJsPath = Path.Combine(coreProjectPath, "wwwroot", "js");
-
-        if (!Directory.Exists(coreJsPath) || (Directory.GetFiles(coreJsPath, "*.js").Length == 0))
-        {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine("ERROR: Core JavaScript files still not found after waiting. Exiting.");
-            Console.ResetColor();
-
-            return 1;
-        }
-
-        if (package)
-        {
-            // Copy generated NuGet package to repo root
-            DeleteFilesIfExists(coreRepoRoot, "dymaptic.GeoBlazor.Core.*.nupkg");
-            string coreBinPath = Path.Combine(coreProjectPath, "bin", configuration);
-
-            if (Directory.Exists(coreBinPath))
-            {
-                FileInfo? coreNupkg = Directory.GetFiles(coreBinPath, "*.nupkg", SearchOption.AllDirectories)
-                    .Select(f => new FileInfo(f))
-                    .OrderByDescending(f => f.LastWriteTime)
-                    .FirstOrDefault();
-
-                if (coreNupkg is null)
-                {
-                    throw new FileNotFoundException("NuGet package not found in Core bin directory.");
-                }
-
-                File.Copy(coreNupkg.FullName, Path.Combine(coreRepoRoot, coreNupkg.Name), true);
-                Console.WriteLine($"Copied {coreNupkg.Name} to {coreRepoRoot}");
-            }
-        }
-
-        GbCli.WriteStepCompleted(step, stepStartTime);
-        step++;
+        coreBuildArgs.Add($"-bl:\"{Path.Combine(coreRepoRoot, $"core_build_{configuration.ToLower()}.binlog")}\"");
     }
 
-    // Pro-specific steps
-    if (pro)
+    Console.WriteLine($"Executing 'dotnet build {string.Join(" ", coreBuildArgs)}'");
+
+    await ProcessRunner.RunDotnetCommand(coreProjectPath, "build", null, cts.Token, coreBuildArgs);
+
+    // Verify JavaScript files were created
+    string coreJsPath = Path.Combine(coreProjectPath, "wwwroot", "js");
+
+    if (!Directory.Exists(coreJsPath) || (Directory.GetFiles(coreJsPath, "*.js").Length == 0))
     {
-        // Refresh the ESBuild lock file to prevent the TriggerESBuild MSBuild target
-        // from re-running Core ESBuild during Pro build steps. If the lock file becomes
-        // stale (>5 minutes old), MSBuild would re-trigger ESBuild which wipes and
-        // regenerates JS files with new content hashes, causing static web asset manifest
-        // mismatches (the manifest still references the old hashes from the Core build).
-        string esBuildLockPath = Path.Combine(coreProjectPath, "esBuild.lock");
-        File.WriteAllText(esBuildLockPath, DateTime.Now.ToString("o"));
-        Console.WriteLine("Refreshed ESBuild lock file to prevent re-trigger during Pro build.");
+        Console.ForegroundColor = ConsoleColor.Red;
+        Console.WriteLine("ERROR: Core JavaScript files still not found after waiting. Exiting.");
+        Console.ResetColor();
 
-        // STEP: Restore Pro .NET packages
-        stepStartTime = DateTime.Now;
-        GbCli.WriteStepHeader(step, "Restoring GeoBlazor Pro .NET Packages");
-
-        await ProcessRunner.RunDotnetCommand(proProjectPath, "restore", null, cts.Token);
-
-        GbCli.WriteStepCompleted(step, stepStartTime);
-        step++;
-
-        // STEP: Build Pro project and package
-        stepStartTime = DateTime.Now;
-
-        GbCli.WriteStepHeader(step,
-            package ? "Building GeoBlazor Pro Project and NuGet Package" : "Building GeoBlazor Pro Project");
-
-        List<string> proBuildArgs =
-        [
-            "dymaptic.GeoBlazor.Pro.csproj",
-            "--no-restore",
-            "-c",
-            configuration,
-            $"/p:GenerateDocs={generateDocs.ToString().ToLower()}",
-            $"/p:GenerateXmlComments={generateXmlComments.ToString().ToLower()}",
-            $"/p:CoreVersion={version}",
-            $"/p:ProVersion={version}",
-            $"/p:GeneratePackage={package.ToString().ToLower()}",
-            "/p:ShowScriptDialogs=false"
-        ];
-
-        if (binlog)
-        {
-            proBuildArgs.Add($"-bl:\"{Path.Combine(coreRepoRoot, $"pro_build_{configuration.ToLower()}.binlog")}\"");
-        }
-
-        Console.WriteLine($"Executing 'dotnet {string.Join(" ", proBuildArgs)}'");
-
-        await ProcessRunner.RunDotnetCommand(proProjectPath, "build", null, cts.Token, proBuildArgs);
-
-        // Verify Pro JavaScript files were created
-        string proJsPath = Path.Combine(proProjectPath, "wwwroot", "js");
-
-        if (!Directory.Exists(proJsPath) || (Directory.GetFiles(proJsPath, "*.js").Length == 0))
-        {
-            Console.ForegroundColor = ConsoleColor.Red;
-            Console.WriteLine("ERROR: Pro JavaScript files still not found after waiting. Exiting.");
-            Console.ResetColor();
-
-            return 1;
-        }
-
-        if (package)
-        {
-            // Copy generated NuGet package to Core repo root
-            DeleteFilesIfExists(coreRepoRoot, "dymaptic.GeoBlazor.Pro.*.nupkg");
-            string proBinPath = Path.Combine(proProjectPath, "bin", configuration);
-
-            if (Directory.Exists(proBinPath))
-            {
-                FileInfo? proNupkg = Directory.GetFiles(proBinPath, "*.nupkg", SearchOption.AllDirectories)
-                    .Select(f => new FileInfo(f))
-                    .OrderByDescending(f => f.LastWriteTime)
-                    .FirstOrDefault();
-
-                if (proNupkg is null)
-                {
-                    throw new FileNotFoundException("NuGet package not found in Pro bin directory.");
-                }
-
-                File.Copy(proNupkg.FullName, Path.Combine(coreRepoRoot, proNupkg.Name), true);
-                Console.WriteLine($"Copied {proNupkg.Name} to {coreRepoRoot}");
-            }
-        }
-
-        GbCli.WriteStepCompleted(step, stepStartTime);
+        return 1;
     }
 
+    if (package)
+    {
+        // Copy generated NuGet package to repo root
+        DeleteFilesIfExists(coreRepoRoot, "dymaptic.GeoBlazor.*.nupkg");
+        string coreBinPath = Path.Combine(coreProjectPath, "bin", configuration);
+
+        if (Directory.Exists(coreBinPath))
+        {
+            FileInfo? coreNupkg = Directory.GetFiles(coreBinPath, "*.nupkg", SearchOption.AllDirectories)
+                .Select(f => new FileInfo(f))
+                .OrderByDescending(f => f.LastWriteTime)
+                .FirstOrDefault();
+
+            if (coreNupkg is null)
+            {
+                throw new FileNotFoundException("NuGet package not found in Core bin directory.");
+            }
+
+            File.Copy(coreNupkg.FullName, Path.Combine(coreRepoRoot, coreNupkg.Name), true);
+            Console.WriteLine($"Copied {coreNupkg.Name} to {coreRepoRoot}");
+        }
+    }
+
+    GbCli.WriteStepCompleted(step, stepStartTime);
+    step++;
     return 0;
 }
 catch (Exception ex)
@@ -641,20 +491,17 @@ static void DeleteDirectoryContentsIfExists(string path)
 /// </summary>
 /// <param name="repoRoot">The repository root containing Directory.Build.props.</param>
 /// <param name="publish">If true, prepares a release version (3-digit, checks NuGet).</param>
-/// <param name="isPro">If true, updates ProVersion; otherwise updates CoreVersion.</param>
 /// <returns>The new version string.</returns>
-static async Task<string> BumpVersionAsync(string repoRoot, bool publish, bool isPro)
+static async Task<string> BumpVersionAsync(string repoRoot, bool publish)
 {
     string directoryBuildPropsPath = Path.Combine(repoRoot, "Directory.Build.props");
     XDocument propsContent = XDocument.Load(directoryBuildPropsPath);
 
-    string? currentVersion = isPro
-        ? propsContent.Root?.Element("PropertyGroup")?.Element("ProVersion")?.Value
-        : propsContent.Root?.Element("PropertyGroup")?.Element("CoreVersion")?.Value;
+    string? currentVersion = propsContent.Root?.Element("PropertyGroup")?.Element("GeoBlazorVersion")?.Value;
 
     if (string.IsNullOrEmpty(currentVersion))
     {
-        throw new Exception($"Could not read {(isPro ? "Pro" : "Core")}Version from Directory.Build.props");
+        throw new Exception("Could not read GeoBlazorVersion from Directory.Build.props");
     }
 
     // Parse version: major.minor.patch.build-beta-betaVersion
@@ -689,7 +536,7 @@ static async Task<string> BumpVersionAsync(string repoRoot, bool publish, bool i
         }
 
         // Check the latest version on NuGet.org
-        string packageName = isPro ? "dymaptic.geoblazor.pro" : "dymaptic.geoblazor.core";
+        string packageName = "dymaptic.geoblazor";
         string nugetUrl = $"https://azuresearch-usnc.nuget.org/query?q={packageName}&prerelease=false";
 
         using HttpClient httpClient = new();
@@ -764,57 +611,3 @@ static string ReadCurrentVersion(string propsPath, string elementName)
     return props.Root?.Element("PropertyGroup")?.Element(elementName)?.Value ?? "";
 }
 
-/// <summary>
-/// Compares two semantic version strings.
-/// </summary>
-/// <param name="version1">The first version string (e.g., "4.33.1.5").</param>
-/// <param name="version2">The second version string.</param>
-/// <returns>
-/// Less than 0 if version1 is less than version2;
-/// 0 if they are equal;
-/// Greater than 0 if version1 is greater than version2.
-/// </returns>
-static int CompareVersions(string version1, string version2)
-{
-    // Simple version comparison - extract numeric parts
-    Match v1Match = Regex.Match(version1, @"(\d+)\.(\d+)\.(\d+)\.?(\d*)?");
-    Match v2Match = Regex.Match(version2, @"(\d+)\.(\d+)\.(\d+)\.?(\d*)?");
-
-    if (!v1Match.Success || !v2Match.Success)
-    {
-        return string.Compare(version1, version2, StringComparison.Ordinal);
-    }
-
-    int major1 = int.Parse(v1Match.Groups[1].Value);
-    int minor1 = int.Parse(v1Match.Groups[2].Value);
-    int patch1 = int.Parse(v1Match.Groups[3].Value);
-
-    int build1 = v1Match.Groups[4].Success && !string.IsNullOrEmpty(v1Match.Groups[4].Value)
-        ? int.Parse(v1Match.Groups[4].Value)
-        : 0;
-
-    int major2 = int.Parse(v2Match.Groups[1].Value);
-    int minor2 = int.Parse(v2Match.Groups[2].Value);
-    int patch2 = int.Parse(v2Match.Groups[3].Value);
-
-    int build2 = v2Match.Groups[4].Success && !string.IsNullOrEmpty(v2Match.Groups[4].Value)
-        ? int.Parse(v2Match.Groups[4].Value)
-        : 0;
-
-    if (major1 != major2)
-    {
-        return major1.CompareTo(major2);
-    }
-
-    if (minor1 != minor2)
-    {
-        return minor1.CompareTo(minor2);
-    }
-
-    if (patch1 != patch2)
-    {
-        return patch1.CompareTo(patch2);
-    }
-
-    return build1.CompareTo(build2);
-}

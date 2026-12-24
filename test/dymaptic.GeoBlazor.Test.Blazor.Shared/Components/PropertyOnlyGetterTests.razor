@@ -1,0 +1,67 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    /// <summary>
+    ///     A generated getter on a component whose JavaScript side ships builders but no wrapper class. The
+    ///     sublayer is a child component of a layer, so its C# instance has a JavaScript object of its own and the
+    ///     getter's interop call lands. A component that is built inline inside its owner's builder (a label class
+    ///     in a list parameter, a symbol's edges) never gets that object, so its getter answers from memory and
+    ///     never reaches this path at all.
+    /// </summary>
+    [TestMethod]
+    public async Task TestWMSSublayerGetterAnswersFromJavaScript(Action renderHandler,
+        Action<LayerViewCreateEvent> onLayerViewCreateHandler)
+    {
+        WMSLayer? layer = null;
+        WMSSublayer? sublayer = null;
+
+        AddMapRenderFragment(@<MapView Class="map-view"
+                                       Center="@(new Point(0, 51.4))"
+                                       Zoom="5"
+                                       OnViewRendered="renderHandler"
+                                       OnViewLayerviewCreate="onLayerViewCreateHandler">
+                                 <Map>
+                                     <WMSLayer @ref="layer"
+                                               Url="https://ows.terrestris.de/osm/service">
+                                         <WMSSublayer @ref="sublayer" Name="TOPO-WMS"/>
+                                     </WMSLayer>
+                                 </Map>
+                             </MapView>);
+
+        try
+        {
+            await WaitForMapToRender(timeoutInSeconds: 60);
+            await WaitForLayerToRender<WMSLayer>(timeoutInSeconds: 30);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"GBDIAG wms render threw {ex.GetType().Name}: {ex.Message}");
+            throw;
+        }
+
+        Assert.IsNotNull(sublayer, "The WMSSublayer reference was never assigned.");
+
+        // The service builds the sublayer with the name it was given. Overwrite the C# field, so a getter that
+        // answers from JavaScript returns TOPO-WMS and one that short-circuits returns the overwritten value.
+#pragma warning disable BL0005
+        sublayer.Name = "NotTheJavaScriptName";
+#pragma warning restore BL0005
+        string? name = null;
+
+        try
+        {
+            name = await sublayer.GetName();
+            Console.WriteLine($"GBDIAG wms name='{name}' title='{await sublayer.GetTitle()}'");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"GBDIAG wms getter threw {ex.GetType().Name}: {ex.Message}");
+        }
+
+        Assert.AreEqual("TOPO-WMS", name, "WMSSublayer.GetName did not answer from JavaScript.");
+    }
+}

@@ -1,0 +1,126 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestTeardownRejectionsAreHandledWithoutHidingRealErrors()
+    {
+        await AssertJavaScript("viewTeardownAsserts.assertTeardownRejectionsAreHandled");
+    }
+
+    [TestMethod]
+    public async Task TestAbortedBuildUnwindsGeoBlazorRegistrations()
+    {
+        await AssertJavaScript("mapViewAbortAsserts.assertAbortedBuildUnwindsRegistrations");
+    }
+
+    // Leaving a page while its map is still loading disposes the view in the middle of its build. The abandoned build
+    // used to keep going: it set the map on an element Lumina had already destroyed ("setting 'A'"), and after
+    // SetTheme it read the disposed view's Map, a NullReferenceException that escaped OnAfterRenderAsync and ended
+    // the Blazor Server circuit. Removing views at a spread of points in their builds, then rendering a new one, checks
+    // end to end that the abandoned builds raise nothing and leave the page able to render a map;
+    // MapRenderRootAbandonedRenderTests pins the SetTheme window deterministically.
+    [TestMethod]
+    public async Task TestViewsRemovedMidBuildLeaveThePageAbleToRenderAMap(Action renderHandler)
+    {
+        await AssertJavaScript("viewTeardownAsserts.beginCapture");
+
+        foreach (int delay in _removalDelaysInMilliseconds)
+        {
+            AddMapRenderFragment(
+                @<MapView class="map-view">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                        </Basemap>
+                    </Map>
+                </MapView>);
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(delay);
+            await RemoveMapRenderFragment();
+
+            AddMapRenderFragment(
+                @<SceneView class="map-view">
+                    <Map Ground="@("world-elevation")">
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                        </Basemap>
+                    </Map>
+                </SceneView>);
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(delay);
+            await RemoveMapRenderFragment();
+        }
+
+        bool finalViewRendered = false;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="@(() => { finalViewRendered = true; renderHandler(); })">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 45);
+
+        // WaitForMapToRender returns quietly when the error it sees is a cancellation, and the abandoned builds above
+        // cancel theirs, so wait on the new map itself.
+        for (int attempt = 0; attempt < 300 && !finalViewRendered; attempt++)
+        {
+            await Task.Delay(100);
+        }
+
+        Assert.IsTrue(finalViewRendered, "The page could not render a map after the abandoned builds.");
+        await AssertJavaScript("viewTeardownAsserts.assertNoTeardownErrors");
+    }
+
+    // The widgets sample leaves a page with an EditorWidget still building. Removing the whole map at a spread of
+    // delays also tears down an in-flight widget build, which must unwind quietly and log nothing at error level.
+    [TestMethod]
+    public async Task TestViewsWithWidgetsRemovedMidBuildLeaveThePageAbleToRenderAMap(Action renderHandler)
+    {
+        await AssertJavaScript("viewTeardownAsserts.beginCapture");
+
+        foreach (int delay in _widgetRemovalDelaysInMilliseconds)
+        {
+            AddMapRenderFragment(
+                @<MapView class="map-view">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                        </Basemap>
+                    </Map>
+                    <EditorWidget Position="OverlayPosition.TopRight" />
+                </MapView>);
+            await InvokeAsync(StateHasChanged);
+            await Task.Delay(delay);
+            await RemoveMapRenderFragment();
+        }
+
+        bool finalViewRendered = false;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="@(() => { finalViewRendered = true; renderHandler(); })">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+        await WaitForMapToRender(timeoutInSeconds: 45);
+
+        for (int attempt = 0; attempt < 300 && !finalViewRendered; attempt++)
+        {
+            await Task.Delay(100);
+        }
+
+        Assert.IsTrue(finalViewRendered, "The page could not render a map after the abandoned widget builds.");
+        await AssertJavaScript("viewTeardownAsserts.assertNoTeardownErrors");
+    }
+
+    private readonly int[] _removalDelaysInMilliseconds = [0, 10, 30, 60, 120, 250, 500, 1000, 2000];
+    private readonly int[] _widgetRemovalDelaysInMilliseconds = [0, 30, 120, 250, 500, 1000, 2000, 2500];
+}

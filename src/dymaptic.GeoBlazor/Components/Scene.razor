@@ -1,0 +1,59 @@
+@inherits Map
+@using dymaptic.GeoBlazor.Components.Views
+
+@* A Scene inside a SceneView renders no element of its own; the enclosing view does, and this scene only
+   hands its children the Parent cascade so layers still register through it. *@
+@if (IsRenderRoot)
+{
+    <HeadTags />
+
+    <CascadingValue Name="GeoBlazorRoot" Value="this" IsFixed="true">
+        <CascadingValue Name="Parent" Value="this">
+            <CascadingValue Name="MapRendered" Value="MapRendered">
+                <div class="@Class map-wrapper" style="@Style">
+                    <arcgis-scene class="map-container"
+                                  id="@($"map-container-{ViewId}")"
+                                  style="@(ThemeMode == ArcGISTheme.Dark ? "calcite-mode-dark" : "")"
+                                  @attributes="@UnMatchedAttributes">
+                        @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+                        {
+                            <div class="geoblazor-message-overlay">
+                                <div class="geoblazor-validation-message">@((MarkupString)ErrorMessage)</div>
+                            </div>
+                        }
+                        else if (ShowZoomWidget || ShowNavigationToggleWidget)
+                        {
+                            if (ShowZoomWidget)
+                            {
+                                <arcgis-zoom @key="ZoomControlElementId" id="@ZoomControlElementId"
+                                             slot="@(RootZoomWidget?.PositionSlot ?? "top-left")"
+                                             icon="@RootZoomWidget?.Icon"
+                                             label="@RootZoomWidget?.Label"
+                                             @attributes="@(RootZoomWidget?.AdditionalAttributes ?? NoAdditionalAttributes)">
+                                </arcgis-zoom>
+                            }
+
+                            if (ShowNavigationToggleWidget)
+                            {
+                                <arcgis-navigation-toggle @key="NavigationToggleControlElementId" id="@NavigationToggleControlElementId"
+                                                          slot="@(RootNavigationToggleWidget?.PositionSlot ?? "top-left")"
+                                                          icon="@RootNavigationToggleWidget?.Icon"
+                                                          label="@RootNavigationToggleWidget?.Label"
+                                                          @attributes="@(RootNavigationToggleWidget?.AdditionalAttributes ?? NoAdditionalAttributes)">
+                                </arcgis-navigation-toggle>
+                            }
+                        }
+                        @ChildContent
+                    </arcgis-scene>
+                    <Branding WhiteLabel="@WhiteLabel" />
+                </div>
+            </CascadingValue>
+        </CascadingValue>
+    </CascadingValue>
+}
+else
+{
+    <CascadingValue Name="Parent" Value="this">
+        @ChildContent
+    </CascadingValue>
+}

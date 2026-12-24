@@ -1,0 +1,299 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImage(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer">
+                        <PortalItem PortalItemId="d7892b3c13b44391992ecd42bfa92d01"/>
+                    </MapImageLayer>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+        
+        // Get the current extent
+        var extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        // Test FetchImage method
+        var options = new FetchImageOptions();
+        var imageResult = await layer!.FetchImage(extent, 512, 512, options);
+
+        Assert.IsNotNull(imageResult);
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageWithOptions(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+
+        var extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        // Test with various options
+        var options = new FetchImageOptions { PixelRatio = 2.0, Rotation = 45.0 };
+
+        var imageResult = await layer!.FetchImage(extent, 256, 256, options);
+
+        Assert.IsNotNull(imageResult);
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageHtmlAsString(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+
+        var extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        // Test FetchImageHtmlAsString method
+        var options = new FetchImageOptions();
+        var htmlString = await layer!.FetchImageHtmlAsString(extent, 512, 512, options);
+
+        Assert.IsNotNull(htmlString);
+        Assert.IsTrue(htmlString.Contains("<img"));
+        Assert.IsTrue(htmlString.Contains("src="));
+        Console.WriteLine($"Fetched HTML: {htmlString}");
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageWithCancellation(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+        
+        Extent? extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        // Test cancellation. A pre-canceled token restores the cancellation assertion this test once had: it proves the
+        // caller's token reaches the call and .NET cancels before the JavaScript fetch is dispatched. It does not
+        // cover canceling a fetch already in flight - the JavaScript wrapper for this method forwards no abort
+        // signal, so there is nothing yet to abort.
+        using var cts = new CancellationTokenSource();
+        var options = new FetchImageOptions();
+
+        // Cancel before it starts
+        await cts.CancelAsync();
+
+        // Start the fetch operation
+        Task<ElementReference?> fetchTask = layer!.FetchImage(extent, 512, 512, options, cts.Token);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await fetchTask);
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageWithDifferentSizes(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+
+        var extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        var options = new FetchImageOptions();
+
+        // Test different image sizes
+        var sizes = new[] { (128, 128), (256, 256), (512, 512), (1024, 1024) };
+
+        foreach (var (width, height) in sizes)
+        {
+            var imageResult = await layer!.FetchImage(extent, width, height, options);
+            Assert.IsNotNull(imageResult, $"Failed to fetch image with size {width}x{height}");
+        }
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageWithCustomExtent(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view"
+                      OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+        
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+
+        // Create a custom extent
+        var customExtent = new Extent(-118.2437 + 0.1, -118.2437, 34.0522 + 0.1, 34.0522, spatialReference: new SpatialReference(4326));
+
+        var options = new FetchImageOptions();
+        var imageResult = await layer!.FetchImage(customExtent, 512, 512, options);
+
+        Assert.IsNotNull(imageResult);
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageOptionsValidation(Action renderHandler, Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        MapImageLayer? layer = null;
+        MapView? mapView = null;
+
+        AddMapRenderFragment(
+            @<MapView @ref="mapView"
+                class="map-view"
+                OnViewRendered="renderHandler"
+                OnViewLayerviewCreate="layerViewCreated">
+                <Map>
+                    <MapImageLayer @ref="layer"
+                                   Url="https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"/>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        var createEvent = await WaitForLayerToRender<MapImageLayer>();
+        Assert.IsInstanceOfType<MapImageLayer>(createEvent.Layer);
+        MapImageLayer createdLayer = (MapImageLayer)createEvent.Layer;
+        Assert.AreEqual(layer?.Id, createdLayer.Id);
+
+        var extent = await mapView!.GetExtent();
+        Assert.IsNotNull(extent);
+
+        // Test with null options (should work with default values)
+        var imageResult = await layer!.FetchImage(extent, 512, 512, new FetchImageOptions());
+        Assert.IsNotNull(imageResult);
+
+        // Test with extreme values
+        var extremeOptions = new FetchImageOptions { PixelRatio = 0.5, Rotation = 360.0 };
+
+        var extremeImageResult = await layer!.FetchImage(extent, 512, 512, extremeOptions);
+        Assert.IsNotNull(extremeImageResult);
+    }
+
+    [TestMethod]
+    public async Task TestFetchImageOnALayerBuiltInCodeReportsThatItCannotBeLoaded()
+    {
+        // FetchImage is hand-written, so the generator's load step cannot reach it. A layer built in code has no view
+        // and no injected runtime, so the call has to report that instead of returning null (issue #1129).
+        MapImageLayer layer = new("https://sampleserver6.arcgisonline.com/arcgis/rest/services/USA/MapServer");
+
+        Assert.IsNull(layer.JsComponentReference);
+
+        InvalidOperationException exception = await Assert.ThrowsExactlyAsync<InvalidOperationException>(
+            async () => await layer.FetchImage(new Extent(0, 0, 1, 1), 100, 100));
+
+        StringAssert.Contains(exception.Message, "JsModuleManager",
+            "The failure has to name what the caller must supply, or it is no more actionable than the null it "
+            + "replaced.");
+    }
+
+    [TestMethod]
+    public async Task TestMapImageLayerFetchImageErrorHandling(Func<Exception, Task<bool>> errorHandler)
+    {
+        AddMapRenderFragment(@<MapView class="map-view"
+                                       OnExceptionHandler="errorHandler">
+                <Map>
+                    <MapImageLayer Url="@($"{NavigationManager.BaseUri}/MapServer")"/>
+                </Map>
+            </MapView>);
+
+        string message = await WaitForDisplayedError();
+
+        Assert.Contains("Failed to create layerview for layer", message);
+    }
+}

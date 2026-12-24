@@ -14,8 +14,8 @@ RUN apt-get update \
 
 # Install NPM Packages
 WORKDIR /work
-WORKDIR /work/src/dymaptic.GeoBlazor.Core
-COPY ./src/dymaptic.GeoBlazor.Core/package*.json ./
+WORKDIR /work/src/dymaptic.GeoBlazor
+COPY ./src/dymaptic.GeoBlazor/package*.json ./
 RUN --mount=type=cache,id=npm-cache,target=/root/.npm npm ci --no-audit --prefer-offline
 
 WORKDIR /work
@@ -44,22 +44,23 @@ RUN --mount=type=cache,id=nuget-cache,target=/root/.nuget/packages \
 
 # Test-level Directory.Build.props (carries the MapStaticAssets JS exclusion for the WebApp host)
 COPY ./test/Directory.Build.* ./test/
-COPY ./test/dymaptic.GeoBlazor.Core.Test.Blazor.Shared ./test/dymaptic.GeoBlazor.Core.Test.Blazor.Shared
-COPY ./test/dymaptic.GeoBlazor.Core.Test.WebApp ./test/dymaptic.GeoBlazor.Core.Test.WebApp
+COPY ./test/dymaptic.GeoBlazor.Test.Blazor.Shared ./test/dymaptic.GeoBlazor.Test.Blazor.Shared
+COPY ./test/dymaptic.GeoBlazor.Test.WebApp ./test/dymaptic.GeoBlazor.Test.WebApp
 
 # Keep frequently-changing appsettings secrets late so earlier build layers stay cacheable.
 ARG ARCGIS_API_KEY
-ARG GEOBLAZOR_LICENSE_KEY
+# Optional in V5: unset is passed through as an empty key, which BuildAppSettings accepts.
+ARG GEOBLAZOR_LICENSE_KEY=""
 ARG WFS_SERVERS
 
 # Create appsettings files
 RUN dotnet ./build-tools/linux-x64/BuildAppSettings.dll \
     -k "${ARCGIS_API_KEY}" \
     -l "${GEOBLAZOR_LICENSE_KEY}" \
-    -o "./test/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp.Client/wwwroot/appsettings.json" \
-    -o "./test/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp.Client/wwwroot/appsettings.Production.json" \
-    -o "./test/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp/appsettings.json" \
-    -o "./test/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp/appsettings.Production.json" \
+    -o "./test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp.Client/wwwroot/appsettings.json" \
+    -o "./test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp.Client/wwwroot/appsettings.Production.json" \
+    -o "./test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp/appsettings.json" \
+    -o "./test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp/appsettings.Production.json" \
     -w "${WFS_SERVERS}" 
 
 # Build from source with debug symbols for code coverage
@@ -67,8 +68,8 @@ RUN dotnet ./build-tools/linux-x64/BuildAppSettings.dll \
 # DebugSymbols=true and DebugType=portable ensure PDB files are generated
 RUN --mount=type=cache,id=nuget-cache,target=/root/.nuget/packages \
     --mount=type=cache,id=gbcore-objcache,sharing=locked,target=/work/obj-cache \
-    rm -rf /root/.nuget/packages/dymaptic.geoblazor.core /root/.nuget/packages/dymaptic.geoblazor.pro; \
-    GBObjCacheRoot=/work/obj-cache dotnet publish ./test/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp/dymaptic.GeoBlazor.Core.Test.WebApp.csproj \
+    rm -rf /root/.nuget/packages/dymaptic.geoblazor; \
+    GBObjCacheRoot=/work/obj-cache dotnet publish ./test/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp/dymaptic.GeoBlazor.Test.WebApp.csproj \
     -c Release \
     /p:UsePackageReferences=true \
     /p:DebugSymbols=true \
@@ -129,10 +130,10 @@ ENV COVERAGE_FORMAT=xml
 ENV SESSION_ID=WEB_APP
 
 # Copy entrypoint script
-COPY ./test/dymaptic.GeoBlazor.Core.Test.Automation/docker-entrypoint.sh /docker-entrypoint.sh
+COPY ./test/dymaptic.GeoBlazor.Test.Automation/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 
 USER info
 EXPOSE ${HTTP_PORT} ${HTTPS_PORT}
 ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["dotnet", "dymaptic.GeoBlazor.Core.Test.WebApp.dll"]
+CMD ["dotnet", "dymaptic.GeoBlazor.Test.WebApp.dll"]

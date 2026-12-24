@@ -1,0 +1,87 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    @*#if (TargetsNet11)
+    <BasePath />
+    ##else
+    <base href="/" />
+    ##endif*@
+    <ResourcePreloader />
+    @*#if (HasAssetMap)
+    <link rel="stylesheet" href="@Assets["lib/bootstrap/dist/css/bootstrap.min.css"]" />
+    <link rel="stylesheet" href="@Assets["app.css"]" />
+    <link rel="stylesheet" href="@Assets["GeoBlazorWebApp.styles.css"]" />
+    <ImportMap />
+    ##else
+    <link rel="stylesheet" href="lib/bootstrap/dist/css/bootstrap.min.css" />
+    <link rel="stylesheet" href="app.css" />
+    <link rel="stylesheet" href="GeoBlazorWebApp.styles.css" />
+    ##endif*@
+    
+    <link rel="icon" type="image/ico" href="favicon.ico" />
+    @*#if (!InteractiveAtRoot || IndividualLocalAuth)
+    <HeadOutlet @rendermode="PageRenderMode" />
+    ##elseif (UseServer && UseWebAssembly)
+    <HeadOutlet @rendermode="InteractiveAuto" />
+    ##elseif (UseServer)
+    <HeadOutlet @rendermode="InteractiveServer" />
+    ##else
+    <HeadOutlet @rendermode="InteractiveWebAssembly" />
+    ##endif*@
+</head>
+
+<body>
+    @*#if (!InteractiveAtRoot)
+    <Routes />
+    ##elseif (IndividualLocalAuth)
+    <Routes @rendermode="PageRenderMode" />
+    ##elseif (UseServer && UseWebAssembly)
+    <Routes @rendermode="InteractiveAuto" />
+    ##elseif (UseServer)
+    <Routes @rendermode="InteractiveServer" />
+    ##else
+    <Routes @rendermode="InteractiveWebAssembly" />
+    ##endif*@
+    @*#if (UseServer)
+    <ReconnectModal />
+    ##endif*@
+    @*#if (HasAssetMap)
+    <script src="@Assets["_framework/blazor.web.js"]"></script>
+    ##else
+    <script src="_framework/blazor.web.js"></script>
+    ##endif*@
+</body>
+
+</html>
+@*#if (InteractiveAtRoot && !IndividualLocalAuth)
+#elseif (UseServer && UseWebAssembly)
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private IComponentRenderMode? PageRenderMode =>
+        HttpContext.AcceptsInteractiveRouting() ? InteractiveAuto : null;
+}
+#elseif (UseServer)
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private IComponentRenderMode? PageRenderMode =>
+        HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;
+}
+#else
+
+@code {
+    [CascadingParameter]
+    private HttpContext HttpContext { get; set; } = default!;
+
+    private IComponentRenderMode? PageRenderMode =>
+        HttpContext.AcceptsInteractiveRouting() ? InteractiveWebAssembly : null;
+}
+#endif*@

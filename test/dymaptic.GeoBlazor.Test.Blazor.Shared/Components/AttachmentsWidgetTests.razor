@@ -1,0 +1,44 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    [TestMethod]
+    public async Task TestAttachmentsWidgetRendersAndForwardsItsParameters(Action renderHandler)
+    {
+        AttachmentsWidget? widget = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+                <AttachmentsWidget @ref="widget"
+                                   Position="OverlayPosition.TopRight"
+                                   DisplayType="@AttachmentsDisplayType.Preview"
+                                   HideAddButton="true"
+                                   HideDeleteButton="true" />
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        Assert.IsNotNull(widget);
+        Assert.AreEqual(AttachmentsDisplayType.Preview, widget!.DisplayType);
+        Assert.AreEqual(true, widget.HideAddButton);
+        Assert.AreEqual(true, widget.HideDeleteButton);
+
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentExists", args: "arcgis-attachments");
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentSlot",
+            args: ["arcgis-attachments", "top-right"]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-attachments", "displayType", "preview"]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-attachments", "hideAddButton", true]);
+        await AssertJavaScript("mapComponentWidgetAsserts.assertComponentPropertyValue",
+            args: ["arcgis-attachments", "hideDeleteButton", true]);
+    }
+}

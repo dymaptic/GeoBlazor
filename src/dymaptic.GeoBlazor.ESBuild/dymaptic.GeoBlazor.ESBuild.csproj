@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.Build.NoTargets/3.7.134">
+    <PropertyGroup>
+        <TargetFrameworks>net10.0;netstandard2.0</TargetFrameworks>
+    </PropertyGroup>
+    <!-- ESBuild-Triggering "Project" to enforce that this only fires once per build, no matter what project we build from -->
+    <Target BeforeTargets="DispatchToInnerBuilds" Name="ESBuild" Condition="'$(SkipESBuild)' != 'true'">
+        <Exec Command="dotnet &quot;$(GBBuildToolsPath)/ESBuild.dll&quot; -c $(Configuration)$(GeoBlazorESBuildLint) --dialog" ContinueOnError="false" Condition="$(ShowScriptDialogs) == 'true'" StandardOutputImportance="high" StandardErrorImportance="high" EnvironmentVariables="GEOBLAZOR_SOURCE_MAP_BASE_URL=$(GeoBlazorSourceMapBaseUrl);GEOBLAZOR_SOURCE_MAP_OUTPUT_DIR=$(GeoBlazorSourceMapOutputPath)"/>
+        <Exec Command="dotnet &quot;$(GBBuildToolsPath)/ESBuild.dll&quot; -c $(Configuration)$(GeoBlazorESBuildLint)" ContinueOnError="false" Condition="$(ShowScriptDialogs) != 'true'" StandardOutputImportance="high" StandardErrorImportance="high" EnvironmentVariables="GEOBLAZOR_SOURCE_MAP_BASE_URL=$(GeoBlazorSourceMapBaseUrl);GEOBLAZOR_SOURCE_MAP_OUTPUT_DIR=$(GeoBlazorSourceMapOutputPath)"/>
+    </Target>
+</Project>

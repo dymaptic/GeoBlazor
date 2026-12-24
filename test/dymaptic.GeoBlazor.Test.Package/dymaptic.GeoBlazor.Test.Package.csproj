@@ -1,0 +1,37 @@
+<Project Sdk="MSTest.Sdk/4.0.2">
+
+    <!--
+        Package smoke test (decision D8). Consumes dymaptic.GeoBlazor as a packed .nupkg from the
+        geoblazor_local feed, never as a ProjectReference, so it exercises what a NuGet consumer receives.
+        It is not part of dymaptic.GeoBlazor.slnx: a fresh clone has no packed package to restore.
+        See ReadMe.md for the pack-then-test command.
+    -->
+    <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
+        <IsPackable>false</IsPackable>
+        <!-- Extract the package into this project's obj folder, so a re-packed package with the same version is
+             never shadowed by a stale copy in the global NuGet cache. Delete obj/ after re-packing. -->
+        <RestorePackagesPath>$(MSBuildThisFileDirectory)obj/packages</RestorePackagesPath>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <PackageReference Include="dymaptic.GeoBlazor" Version="$(GeoBlazorVersion)" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.6.0" />
+        <PackageReference Include="Microsoft.Extensions.Configuration" Version="10.0.16" />
+        <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
+        <PackageReference Update="Microsoft.Testing.Extensions.CodeCoverage" Version="18.3.2" />
+    </ItemGroup>
+
+    <!-- The restored package folder. The test host copies the assembly into bin/, so its Location cannot find it. -->
+    <ItemGroup>
+        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+            <_Parameter1>GeoBlazorPackageRoot</_Parameter1>
+            <_Parameter2>$(RestorePackagesPath)/dymaptic.geoblazor/$(GeoBlazorVersion)</_Parameter2>
+        </AssemblyAttribute>
+        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+            <_Parameter1>GeoBlazorPackageVersion</_Parameter1>
+            <_Parameter2>$(GeoBlazorVersion)</_Parameter2>
+        </AssemblyAttribute>
+    </ItemGroup>
+
+</Project>

@@ -1,0 +1,71 @@
+﻿@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    // WebMapWidgets.GetTimeSlider/SetTimeSlider/SetFloorFilter used to call the generic raw property
+    // getter/setter instead of the typed generated JS methods, so their values never went through
+    // buildJsWebDocTimeSlider/buildJsWebMapFloorFilter. Nothing covered these three at all.
+    [TestMethod]
+    public async Task TestWebMapWidgetsTimeSliderAndFloorFilterRoundTrip(Action renderHandler)
+    {
+        WebMapWidgets? widgets = null;
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler">
+                <WebMap>
+                    <PortalItem PortalItemId="4cf31bd86c6e44778bee1c990458dd8b" />
+                    <WebMapWidgets @ref="widgets" />
+                </WebMap>
+            </MapView>);
+
+        await WaitForMapToRender(timeoutInSeconds: 30);
+        Assert.IsNotNull(widgets, "WebMapWidgets did not initialize");
+
+        // ---------------------------
+        // TimeSlider
+        // ---------------------------
+
+        var sentTimeSlider = new WebDocTimeSlider(Loop: true, NumThumbs: ThumbCountType.One, StopDelay: 2000);
+        await widgets.SetTimeSlider(sentTimeSlider);
+
+        // Ground truth: the JS side must hold a real ArcGIS TimeSlider, not the raw serialized object.
+        await AssertJavaScript("webMapWidgetsAsserts.assertTimeSliderMarshalled",
+            args: [widgets.Id, true, 1d, 2000d]);
+
+        WebDocTimeSlider? roundTrippedTimeSlider = await widgets.GetTimeSlider();
+        Assert.IsNotNull(roundTrippedTimeSlider);
+
+        // The getter falls back to the cached C# value when JS returns nothing, so the returned object is
+        // only meaningful if it is a new instance rebuilt from the JS side.
+        Assert.IsFalse(ReferenceEquals(sentTimeSlider, roundTrippedTimeSlider),
+            "GetTimeSlider returned the cached C# instance, so the generated JS getter never ran.");
+        Assert.IsTrue(roundTrippedTimeSlider!.Loop);
+        Assert.AreEqual(ThumbCountType.One, roundTrippedTimeSlider.NumThumbs);
+        Assert.AreEqual(2000d, roundTrippedTimeSlider.StopDelay);
+
+        // ---------------------------
+        // FloorFilter
+        // ---------------------------
+
+        var sentFloorFilter = new FloorFilter(Enabled: true, Facility: "Facility1", Level: "Level1",
+            LongNames: true, Minimized: false, PinnedLevels: true, Site: "Site1");
+        await widgets.SetFloorFilter(sentFloorFilter);
+
+        await AssertJavaScript("webMapWidgetsAsserts.assertFloorFilterMarshalled",
+            args: [widgets.Id, "Facility1", "Level1", "Site1"]);
+
+        FloorFilter? roundTrippedFloorFilter = await widgets.GetFloorFilter();
+        Assert.IsNotNull(roundTrippedFloorFilter);
+        Assert.IsFalse(ReferenceEquals(sentFloorFilter, roundTrippedFloorFilter),
+            "GetFloorFilter returned the cached C# instance, so the generated JS getter never ran.");
+        Assert.AreEqual(true, roundTrippedFloorFilter!.Enabled);
+        Assert.AreEqual("Facility1", roundTrippedFloorFilter.Facility);
+        Assert.AreEqual("Level1", roundTrippedFloorFilter.Level);
+        Assert.AreEqual("Site1", roundTrippedFloorFilter.Site);
+        Assert.AreEqual(true, roundTrippedFloorFilter.LongNames);
+        Assert.AreEqual(true, roundTrippedFloorFilter.PinnedLevels);
+    }
+}

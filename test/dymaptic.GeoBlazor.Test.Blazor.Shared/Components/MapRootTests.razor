@@ -1,0 +1,139 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // These tests author with <Map> as the top-level component, which renders the <arcgis-map> element itself.
+    // The same scenarios under <MapView><Map> are covered by BaseMapTests, WidgetTests, and MapViewTests.
+
+    [TestMethod]
+    public async Task TestTopLevelMapRendersDefaultBasemap(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        AddMapRenderFragment(
+            @<Map class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+            </Map>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<OpenStreetMapLayer>();
+        Assert.IsNotNull(createEvent.LayerView);
+        Assert.IsNotNull(createEvent.Layer);
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapRendersArcGisBasemap(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        AddMapRenderFragment(
+            @<Map class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+            </Map>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<TileLayer>();
+        Assert.IsNotNull(createEvent.LayerView);
+        Assert.IsNotNull(createEvent.Layer);
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapRendersLayerDeclaredInMarkup(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        AddMapRenderFragment(
+            @<Map class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+                <FeatureLayer>
+                    <PortalItem PortalItemId="ac80670eb213440ea5899bbf92a04998" />
+                </FeatureLayer>
+            </Map>);
+
+        await WaitForMapToRender();
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<FeatureLayer>();
+        Assert.IsNotNull(createEvent.LayerView);
+        Assert.IsNotNull(createEvent.Layer);
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapAddsLayerAfterRender(Action renderHandler,
+        Action<LayerViewCreateEvent> layerViewCreated)
+    {
+        Map? map = null;
+        AddMapRenderFragment(
+            @<Map @ref="map" class="map-view" OnViewRendered="renderHandler" OnViewLayerviewCreate="layerViewCreated">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+            </Map>);
+
+        await WaitForMapToRender();
+        await map!.AddLayer(new FeatureLayer("https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/TrailRuns/FeatureServer/0"));
+
+        LayerViewCreateEvent createEvent = await WaitForLayerToRender<FeatureLayer>();
+        Assert.IsNotNull(createEvent.LayerView);
+        Assert.AreEqual(1, map.Layers!.Count);
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapRendersWidgetDeclaredInMarkup(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<Map class="map-view" OnViewRendered="renderHandler">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+                <BasemapGalleryWidget />
+            </Map>);
+
+        await WaitForMapToRender();
+        await AssertJavaScript("assertWidgetExists", args: "esri.widgets.BasemapGallery");
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapCanSetZoom(Action renderHandler)
+    {
+        Map? map = null;
+        AddMapRenderFragment(
+            @<Map @ref="map" class="map-view" OnViewRendered="renderHandler" Zoom="4">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+            </Map>);
+
+        await WaitForMapToRender();
+        Extent? before = map!.Extent;
+
+        await map.SetZoom(8);
+
+        Assert.AreEqual(8, map.Zoom);
+        Assert.IsNotNull(map.Extent);
+        Assert.AreNotEqual(before, map.Extent);
+    }
+
+    [TestMethod]
+    public async Task TestTopLevelMapCanSetExtent(Action renderHandler)
+    {
+        Map? map = null;
+        AddMapRenderFragment(
+            @<Map @ref="map" class="map-view" OnViewRendered="renderHandler">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                </Basemap>
+            </Map>);
+
+        await WaitForMapToRender();
+        var newExtent = new Extent(xmin: -9_100_000, ymin: 3_300_000, xmax: -8_900_000, ymax: 3_500_000,
+            spatialReference: new SpatialReference(3857));
+
+        await map!.SetExtent(newExtent);
+
+        Assert.IsNotNull(map.Extent);
+        Assert.IsNotNull(map.Zoom);
+    }
+}

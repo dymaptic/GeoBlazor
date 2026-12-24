@@ -16,13 +16,13 @@
         </ItemGroup>
     </Target>
     <ItemGroup>
-        <None Update="Scripts\**\*"
+        <None Update="**\Scripts\**\*"
               Watch="false" />
-        <Content Update="Scripts\**\*"
+        <Content Update="**\Scripts\**\*"
                  Watch="false" />
-        <None Update="wwwroot\**\*"
+        <None Update="\wwwroot\**\*"
               Watch="false" />
-        <Content Update="wwwroot\**\*"
+        <Content Update="**\wwwroot\**\*"
                  Watch="false" />
     </ItemGroup>
 

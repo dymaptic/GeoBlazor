@@ -1,0 +1,19 @@
+@inherits Widget
+
+<CascadingValue Name="Parent" Value="this">
+@{
+    // MeasurementWidget is a pure Blazor redirector to a specific 2D measurement child widget.
+    // Area is used when explicitly requested, or when only an AreaUnit is supplied; Distance is the default otherwise.
+    // Note: MeasurementTool.DirectLine is a 3D-only concept with no Core 2D child, so it falls back to the 2D distance widget.
+    bool useArea = ActiveTool == MeasurementTool.Area
+        || (ActiveTool is null && AreaUnit is not null && LinearUnit is null);
+}
+@if (useArea)
+{
+    <AreaMeasurement2DWidget Unit="@AreaUnit" Position="@Position" ContainerId="@ContainerId" />
+}
+else
+{
+    <DistanceMeasurement2DWidget Unit="@LinearUnit" Position="@Position" ContainerId="@ContainerId" />
+}
+</CascadingValue>

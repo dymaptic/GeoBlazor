@@ -1,0 +1,71 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+
+    // "Zurich Sample Catalog" (item 487cc66d305145d3b67fed383456af48), the public catalog
+    // service used by the Esri "Intro to CatalogLayer" sample. Layer 0 is of type "Catalog Layer".
+    private const string ZurichSampleCatalogUrl =
+        "https://services.arcgis.com/V6ZHFr6zdgNZuVG0/arcgis/rest/services/Zurich_Sample_Catalog/FeatureServer/0";
+
+    [TestMethod]
+    public async Task TestCanRenderCatalogLayer(Action renderHandler)
+    {
+#pragma warning disable GeoBlazor_Untested
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Zoom="12"
+                      Center="@(new Point(8.5417, 47.3769))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <CatalogLayer Url="@ZurichSampleCatalogUrl" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        await AssertJavaScript("assertLayerExists", args: "catalog");
+#pragma warning restore GeoBlazor_Untested
+    }
+
+    [TestMethod]
+    public async Task TestCatalogLayerBasePropertiesRoundTrip(Action renderHandler)
+    {
+#pragma warning disable GeoBlazor_Untested
+        CatalogLayer? catalogLayer = null;
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      Zoom="12"
+                      Center="@(new Point(8.5417, 47.3769))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <CatalogLayer @ref="catalogLayer"
+                                  Url="@ZurichSampleCatalogUrl"
+                                  Title="My Catalog"
+                                  ListMode="ListMode.Hide"
+                                  Opacity="0.5"
+                                  Visible="false" />
+                </Map>
+            </MapView>);
+        await WaitForMapToRender();
+        Assert.IsNotNull(catalogLayer);
+        // Assert against the live esri.layers.CatalogLayer, not the C# getters, so that a
+        // serialization regression (ProLayer base properties never reaching JS) is caught.
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [catalogLayer.Id, "declaredClass", "esri.layers.CatalogLayer"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [catalogLayer.Id, "title", "My Catalog"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [catalogLayer.Id, "listMode", "hide"]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [catalogLayer.Id, "opacity", 0.5]);
+        await AssertJavaScript("assertObjectHasPropertyWithValue",
+            args: [catalogLayer.Id, "visible", false]);
+#pragma warning restore GeoBlazor_Untested
+    }
+}

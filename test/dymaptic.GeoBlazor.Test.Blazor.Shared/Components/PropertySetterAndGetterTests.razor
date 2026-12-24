@@ -1,0 +1,252 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+
+@code {
+
+    [TestMethod]
+    public async Task TestCanGetAndSetABasicProperty(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+
+        AddMapRenderFragment(@<MapView class="map-view" OnViewRendered="renderHandler">
+            <Map>
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                </Basemap>
+                <FeatureLayer Title="TestLayer1" 
+                              GeometryType="FeatureGeometryType.Point"
+                              ObjectIdField="ObjectId" @ref="layer" 
+                              Source="@( [])" />
+            </Map>
+        </MapView>);
+
+        await WaitForMapToRender();
+        
+        Assert.IsNotNull(layer);
+        Assert.AreEqual("TestLayer1", layer.Title);
+        await layer.SetProperty(nameof(FeatureLayer.Title), "TestLayer2");
+        Assert.AreEqual("TestLayer2", layer.Title);
+        string? title = await layer.GetProperty<string>(nameof(FeatureLayer.Title));
+        Assert.AreEqual("TestLayer2", title);
+    }
+
+    [TestMethod]
+    public async Task TestCanGetAndSetAMapComponentProperty(Action renderHandler)
+    {
+        FeatureLayer? layer = null;
+        bool createdEventCalled = false;
+
+        void LayerCreatedHandler(LayerViewCreateEvent createEvent)
+        {
+            if (createEvent.Layer is FeatureLayer)
+            {
+                createdEventCalled = true;
+            }
+        }
+
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler"
+                      OnViewLayerviewCreate="LayerCreatedHandler">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisTopographic" />
+                    </Basemap>
+                    <FeatureLayer Title="TestLayer1" 
+                                  ObjectIdField="ObjectId" 
+                                  @ref="layer" 
+                                  Source="@( [])" 
+                                  GeometryType="FeatureGeometryType.Point" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        int tries = 50;
+        while (!createdEventCalled && tries > 0)
+        {
+            // wait for the layer to be created
+            await Task.Delay(100);
+            tries--;
+        }
+        
+        Assert.IsTrue(createdEventCalled);
+        Assert.IsNotNull(layer);
+        Assert.AreNotEqual("#008000", ((SimpleRenderer)layer.Renderer!).Symbol!.Color!.HexOrNameValue);
+        await layer.SetProperty(nameof(FeatureLayer.Renderer), 
+            new SimpleRenderer(new SimpleMarkerSymbol(null, new MapColor("green"))));
+        Assert.IsNotNull(layer.Renderer);
+        SimpleRenderer? renderer = await layer.GetProperty<SimpleRenderer>(nameof(FeatureLayer.Renderer));
+        Assert.AreEqual(layer.Renderer, renderer);
+        AttributesDictionary attributes = new(new Dictionary<string, object?>
+        {
+            ["ObjectId"] = "1"
+        });
+        await layer.Add(new Graphic(new Point(0, 0), attributes: attributes));
+        // rountrip colors return hex
+        Assert.AreEqual("#008000", renderer!.Symbol!.Color!.HexOrNameValue);
+    }
+
+    /// <summary>
+    ///     GeoBlazor issue #1066: a map property set by markup has to reach the ArcGIS view when the view is built,
+    ///     not only after an explicit setter call.
+    /// </summary>
+    /// <remarks>
+    ///     The assertion reads the view's own map rather than GeoBlazor's object graph, because that graph holds the
+    ///     payload either way. <see cref="Map.HideAttribution" /> is a bool, the shape most map properties take.
+    /// </remarks>
+    [TestMethod]
+    public async Task TestMapBooleanPropertySetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4">
+                <Map HideAttribution="true">
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewMapProperty", args: ["hideAttribution", true]);
+    }
+
+    /// <summary>
+    ///     The same claim for a property whose value is an object rather than a primitive: the map's background
+    ///     carries a color, so a map built from the payload is visible through it.
+    /// </summary>
+    [TestMethod]
+    public async Task TestMapColorPropertySetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                    </Basemap>
+                    <WebmapColorBackground Color="@(new MapColor("#123456"))" />
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewMapColorProperty", args: ["background", "#123456"]);
+    }
+
+    /// <summary>
+    ///     GeoBlazor issue #1066, the view half of the claim: a property of the view itself, set by markup, has to
+    ///     reach the ArcGIS view when the view is built, not only after an explicit setter call.
+    /// </summary>
+    /// <remarks>
+    ///     The assertion reads the live <c>MapView</c> object ArcGIS built, and it runs before any setter call, so a
+    ///     value it finds there can only have arrived during the initial build. <see cref="View.Padding" /> is the
+    ///     shape most view-level properties take: an object whose members are built for JavaScript.
+    /// </remarks>
+    [TestMethod]
+    public async Task TestViewPaddingSetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4"
+                      Padding="@(new ViewPadding(top: 60))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewNestedProperty", args: ["padding", "top", 60]);
+    }
+
+    /// <summary>
+    ///     The same claim on a top-level <c>Map</c>, which is the document and the view in one component and takes a
+    ///     different path through the build than <c>MapView</c>.
+    /// </summary>
+    [TestMethod]
+    public async Task TestTopLevelMapPaddingSetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<Map class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4"
+                  Padding="@(new ViewPadding(left: 45))">
+                <Basemap>
+                    <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                </Basemap>
+            </Map>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewNestedProperty", args: ["padding", "left", 45]);
+    }
+
+    /// <summary>
+    ///     The same claim on a <c>SceneView</c>, whose 3D view carries its own member list.
+    /// </summary>
+    [TestMethod]
+    public async Task TestSceneViewPaddingSetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<SceneView class="map-view" OnViewRendered="renderHandler" Longitude="-117.6475" Latitude="34.0"
+                        Tilt="75" Padding="@(new ViewPadding(right: 30))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisImagery" />
+                    </Basemap>
+                </Map>
+            </SceneView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewNestedProperty", args: ["padding", "right", 30]);
+    }
+
+    /// <summary>
+    ///     A view-level property whose value is a primitive rather than an object. <c>AnimationsEnabled</c> defaults
+    ///     to true in ArcGIS, so a false read back can only come from the markup.
+    /// </summary>
+    [TestMethod]
+    public async Task TestViewBooleanSetByMarkupReachesTheViewAtInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4"
+                      AnimationsEnabled="false">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewProperty", args: ["animationsEnabled", false]);
+    }
+
+    /// <summary>
+    ///     ArcGIS 5 declares <c>View.magnifier</c> with a getter and no setter, so a magnifier set by markup has no
+    ///     legal write at initial build and must not break it. The write is what used to throw a <c>TypeError</c> in
+    ///     strict mode; the render surviving with a live view is the assertion.
+    /// </summary>
+    [TestMethod]
+    public async Task TestGetterOnlyViewMemberSetByMarkupDoesNotBreakTheInitialBuild(Action renderHandler)
+    {
+        AddMapRenderFragment(
+            @<MapView class="map-view" OnViewRendered="renderHandler" Center="@(new Point(-100, 40))" Zoom="4"
+                      Magnifier="@(new Magnifier(Visible: true, Size: 200))">
+                <Map>
+                    <Basemap>
+                        <BasemapStyle Name="BasemapStyleName.ArcgisDarkGray" />
+                    </Basemap>
+                </Map>
+            </MapView>);
+
+        await WaitForMapToRender();
+
+        await AssertJavaScript("assertViewExists");
+    }
+}

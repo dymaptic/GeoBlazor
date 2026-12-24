@@ -1,0 +1,47 @@
+@inherits TestRunnerBase
+
+@{
+    base.BuildRenderTree(__builder);
+}
+
+@code {
+    private const string SliderContainerId = "slider-widget-container";
+    private static readonly double[] SliderValues = [50];
+
+    [TestMethod]
+    public async Task TestSliderWidgetRelocatedByContainerIdKeepsViewConnection(Action renderHandler)
+    {
+        SliderWidget? slider = null;
+
+        AddMapRenderFragment(
+            @<div>
+                <MapView Class="map-view" OnViewRendered="renderHandler"
+                         Longitude="-118.80543" Latitude="34.02700" Zoom="13">
+                    <Map>
+                        <Basemap>
+                            <BasemapStyle Name="BasemapStyleName.ArcgisNavigation" />
+                        </Basemap>
+                    </Map>
+                    <SliderWidget @ref="slider" ContainerId="@SliderContainerId"
+                                  Min="0" Max="100" Values="SliderValues" />
+                </MapView>
+                <div id="@SliderContainerId" style="width: 300px; height: 80px;"></div>
+            </div>);
+
+        await WaitForMapToRender();
+
+        await Task.Delay(2000); // wait for the web component to relocate and render
+
+        // Relocation is the part under test: the element GeoBlazor renders must still render, and keep the
+        // state the parameters gave it, once ContainerId moves it out of <arcgis-map>. SliderWidget follows
+        // the standalone <arcgis-slider> from @arcgis/common-components, which declares no referenceElement,
+        // so there is no view connection left to assert: the widget is view-independent now.
+        Assert.IsNotNull(slider);
+        Assert.AreEqual(0d, await slider.GetMin());
+        Assert.AreEqual(100d, await slider.GetMax());
+
+        await AssertJavaScript("sliderWidgetAsserts.assertRelocatedSliderIsSized", args: [SliderContainerId]);
+        await AssertJavaScript("sliderWidgetAsserts.assertRelocatedSliderKeepsItsValues",
+            args: [SliderContainerId, SliderValues]);
+    }
+}
